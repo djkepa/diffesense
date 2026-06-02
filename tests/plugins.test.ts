@@ -341,4 +341,3 @@ describe('Plugin System', () => {
     });
   });
 });
-

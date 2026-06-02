@@ -176,12 +176,9 @@ describe('topN', () => {
     });
 
     it('should return null when no issues are hidden', () => {
-      const result = selectTopN(
-        [createMockResult('src/a.ts', 9.0, 5, 'blocker')],
-        [],
-        [],
-        { showAll: true },
-      );
+      const result = selectTopN([createMockResult('src/a.ts', 9.0, 5, 'blocker')], [], [], {
+        showAll: true,
+      });
 
       const message = formatHiddenMessage(result);
       expect(message).toBeNull();
@@ -202,12 +199,9 @@ describe('topN', () => {
     });
 
     it('should show total when all issues are shown', () => {
-      const result = selectTopN(
-        [createMockResult('src/a.ts', 9.0, 5, 'blocker')],
-        [],
-        [],
-        { showAll: true },
-      );
+      const result = selectTopN([createMockResult('src/a.ts', 9.0, 5, 'blocker')], [], [], {
+        showAll: true,
+      });
 
       const summary = formatTopNSummary(result);
       expect(summary).toContain('1 issue');

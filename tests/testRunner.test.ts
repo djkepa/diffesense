@@ -291,4 +291,3 @@ describe('Test Runner Detection', () => {
     });
   });
 });
-

@@ -12,6 +12,9 @@ export {
   IgnoredFile,
   AnalysisWarning,
   AnalysisMeta,
+  AnalysisHealth,
+  AnalysisHealthStatus,
+  AnalysisPhase,
 } from './core/analyze';
 
 export {

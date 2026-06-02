@@ -73,6 +73,7 @@ program
   .option('--determinism-check', 'Output input/output hashes for determinism verification')
   .option('--explain-ignore', 'Explain why files are ignored')
   .option('--details', 'Show detailed analysis with evidence and breakdown')
+  .option('--verbose', 'Show analysis diagnostics: health, warnings grouped by phase, file counts')
   .option('--cache', 'Enable result caching (default: true)')
   .option('--no-cache', 'Disable result caching')
   .option('--clear-cache', 'Clear cache before running')
@@ -1023,6 +1024,7 @@ interface CLIAnalysisOptions {
   determinismCheck?: boolean;
   explainIgnore?: boolean;
   details?: boolean;
+  verbose?: boolean;
   cache?: boolean;
   clearCache?: boolean;
 }
@@ -1261,6 +1263,7 @@ ${chalk.yellow('Tip:')} Run DiffeSense from the git root directory:
     topN: options.top ?? effectiveConfig.topN,
     details: options.details ?? effectiveConfig.details,
     quiet,
+    verbose: options.verbose || false,
     policyPack: activePack.name,
   };
 

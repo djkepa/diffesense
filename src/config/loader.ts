@@ -54,8 +54,8 @@ export function loadConfigFile(filePath: string): ValidationResult {
       error instanceof SyntaxError
         ? `JSON parse error: ${error.message}`
         : error instanceof yaml.YAMLException
-        ? `YAML parse error: ${error.message}`
-        : `Failed to load config: ${error}`;
+          ? `YAML parse error: ${error.message}`
+          : `Failed to load config: ${error}`;
 
     return {
       valid: false,

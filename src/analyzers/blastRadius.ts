@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import type { AnalysisWarning } from '../core/analyze';
 
 export interface BlastRadiusResult {
   totalDependents: number;
@@ -13,11 +14,24 @@ export interface DependencyGraph {
   dependents: Map<string, Set<string>>;
 
   dependencies: Map<string, Set<string>>;
+
+  /** Number of relative imports the graph builder attempted to resolve. */
+  importsAttempted?: number;
+
+  /** Number of relative imports that resolved to an existing file. */
+  importsResolved?: number;
 }
 
-export function buildDependencyGraph(rootPath: string, files: string[]): DependencyGraph {
+export function buildDependencyGraph(
+  rootPath: string,
+  files: string[],
+  warnings: AnalysisWarning[] = [],
+): DependencyGraph {
   const dependents = new Map<string, Set<string>>();
   const dependencies = new Map<string, Set<string>>();
+
+  let importsAttempted = 0;
+  let importsResolved = 0;
 
   for (const filePath of files) {
     const fullPath = path.isAbsolute(filePath) ? filePath : path.join(rootPath, filePath);
@@ -32,20 +46,33 @@ export function buildDependencyGraph(rootPath: string, files: string[]): Depende
       dependencies.set(relativePath, new Set());
 
       for (const imp of imports) {
-        const resolvedImport = resolveImport(imp, filePath, rootPath);
-        if (resolvedImport) {
-          dependencies.get(relativePath)?.add(resolvedImport);
+        importsAttempted++;
+        const resolved = resolveImportWithStatus(imp, filePath, rootPath);
+        if (resolved.path) {
+          if (resolved.exists) importsResolved++;
+          dependencies.get(relativePath)?.add(resolved.path);
 
-          if (!dependents.has(resolvedImport)) {
-            dependents.set(resolvedImport, new Set());
+          if (!dependents.has(resolved.path)) {
+            dependents.set(resolved.path, new Set());
           }
-          dependents.get(resolvedImport)?.add(relativePath);
+          dependents.get(resolved.path)?.add(relativePath);
         }
       }
-    } catch {}
+    } catch (err) {
+      const rel = path.relative(rootPath, fullPath).replace(/\\/g, '/');
+      warnings.push({
+        code: 'DEPGRAPH_FILE_READ_FAILED',
+        message: `Failed to read file for dependency graph: ${rel}`,
+        path: rel,
+        phase: 'dependency-graph',
+        severity: 'warning',
+        recoverable: true,
+        cause: err instanceof Error ? err.message : String(err),
+      });
+    }
   }
 
-  return { dependents, dependencies };
+  return { dependents, dependencies, importsAttempted, importsResolved };
 }
 
 export function calculateBlastRadiusFromGraph(
@@ -153,8 +180,12 @@ export function extractImports(content: string): string[] {
   return imports.filter((imp) => imp.startsWith('.') || imp.startsWith('/'));
 }
 
-function resolveImport(importPath: string, fromFile: string, rootPath: string): string | null {
-  if (!importPath.startsWith('.')) return null;
+function resolveImportWithStatus(
+  importPath: string,
+  fromFile: string,
+  rootPath: string,
+): { path: string | null; exists: boolean } {
+  if (!importPath.startsWith('.')) return { path: null, exists: false };
 
   const fromDir = path.dirname(fromFile);
   let resolved = path.join(fromDir, importPath);
@@ -170,11 +201,11 @@ function resolveImport(importPath: string, fromFile: string, rootPath: string): 
     const withExt = resolved + ext;
     const fullPath = path.join(rootPath, withExt);
     if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
-      return withExt;
+      return { path: withExt, exists: true };
     }
   }
 
-  return resolved;
+  return { path: resolved, exists: false };
 }
 
 function normalizePath(p: string): string {

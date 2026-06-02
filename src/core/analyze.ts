@@ -79,10 +79,59 @@ export interface IgnoredFile {
   reason: string;
 }
 
+/**
+ * Phase where a warning was raised during analysis.
+ * Used by --verbose output to group warnings.
+ */
+export type AnalysisPhase =
+  | 'git'
+  | 'diff'
+  | 'file-analysis'
+  | 'dependency-graph'
+  | 'import-resolution'
+  | 'detector'
+  | 'config'
+  | 'output';
+
+/**
+ * Structured warning emitted by the analysis pipeline.
+ *
+ * Backward-compatible: pre-Phase 2 warnings only have `code` and `message`.
+ * Phase 2 warnings additionally carry `phase`, `severity`, `recoverable`, and `cause`.
+ */
 export interface AnalysisWarning {
   code: string;
   message: string;
+  /** File path the warning relates to, if any. */
   path?: string;
+  /** Pipeline phase that emitted the warning. */
+  phase?: AnalysisPhase;
+  /** Warning severity. `error` does not abort analysis, but indicates degraded results. */
+  severity?: 'info' | 'warning' | 'error';
+  /** Whether analysis continued past the issue (default: true). */
+  recoverable?: boolean;
+  /** Underlying error/exception message, if any. */
+  cause?: string;
+}
+
+/**
+ * Overall health of the analysis run.
+ *
+ * - `healthy`: all attempted files analyzed, no error-level warnings
+ * - `degraded`: a few files failed or non-fatal errors occurred, but most files analyzed
+ * - `partial`: significant share of files failed; results may be incomplete
+ */
+export type AnalysisHealthStatus = 'healthy' | 'degraded' | 'partial';
+
+export interface AnalysisHealth {
+  filesAttempted: number;
+  filesAnalyzed: number;
+  filesSkipped: number;
+  filesFailed: number;
+  warningsCount: number;
+  /** Fraction of relative imports that resolved to a real file (0..1). Omitted if no imports. */
+  importResolutionRate?: number;
+  status: AnalysisHealthStatus;
 }
 
 export interface AnalysisMeta {
@@ -124,6 +173,8 @@ export interface AnalysisResult {
   evaluation: EvaluationResult | null;
   /** Config and analysis warnings (not errors) */
   warnings: AnalysisWarning[];
+  /** Analysis health summary (Phase 2). */
+  health: AnalysisHealth;
   /** Resolved config used for analysis */
   config: DiffeSenseConfig;
 }
@@ -180,7 +231,13 @@ export async function analyze(options: AnalyzeOptions = {}): Promise<AnalysisRes
   meta.configSource = configSource;
 
   for (const warn of configWarnings) {
-    warnings.push({ code: 'CONFIG_WARNING', message: warn });
+    warnings.push({
+      code: 'CONFIG_WARNING',
+      message: warn,
+      phase: 'config',
+      severity: 'info',
+      recoverable: true,
+    });
   }
 
   let scope: DiffScope = (options.scope || config.scope?.default || 'branch') as DiffScope;
@@ -297,16 +354,25 @@ export async function analyze(options: AnalyzeOptions = {}): Promise<AnalysisRes
     includeConfig: options.includeConfig || false,
   });
 
+  for (const w of analysis.warnings) warnings.push(w);
+
   meta.isDiffAnalysis = analysis.isDiffAnalysis;
 
   if (analysis.analyzedFiles.length === 0) {
-    return createEmptyResult(meta, warnings, ignoredFiles, config, allChangedPaths.length);
+    return createEmptyResult(
+      meta,
+      warnings,
+      ignoredFiles,
+      config,
+      allChangedPaths.length,
+      analysis.stats,
+    );
   }
 
   let dependencyGraph = null;
   if (!skipBlastRadius) {
     const allFilePaths = analysis.analyzedFiles.map((f) => f.path);
-    dependencyGraph = buildDependencyGraph(cwd, allFilePaths);
+    dependencyGraph = buildDependencyGraph(cwd, allFilePaths, warnings);
   }
 
   const files: AnalyzedFileResult[] = [];
@@ -363,6 +429,8 @@ export async function analyze(options: AnalyzeOptions = {}): Promise<AnalysisRes
 
   const highestRisk = files.reduce((max, f) => Math.max(max, f.riskScore), 0);
 
+  const health = computeHealth(warnings, analysis.stats, dependencyGraph);
+
   return {
     success: true,
     exitCode: evaluation.exitCode,
@@ -380,6 +448,7 @@ export async function analyze(options: AnalyzeOptions = {}): Promise<AnalysisRes
     ignoredFiles,
     evaluation,
     warnings,
+    health,
     config,
   };
 }
@@ -407,6 +476,7 @@ function createErrorResult(
     ignoredFiles: [],
     evaluation: null,
     warnings,
+    health: emptyHealth(warnings),
     config: {} as DiffeSenseConfig,
   };
 }
@@ -417,6 +487,12 @@ function createEmptyResult(
   ignoredFiles: IgnoredFile[],
   config: DiffeSenseConfig,
   changedCount: number,
+  stats?: {
+    filesAttempted: number;
+    filesAnalyzed: number;
+    filesSkipped: number;
+    filesFailed: number;
+  },
 ): AnalysisResult {
   return {
     success: true,
@@ -435,6 +511,71 @@ function createEmptyResult(
     ignoredFiles,
     evaluation: null,
     warnings,
+    health: stats ? computeHealth(warnings, stats, null) : emptyHealth(warnings),
     config,
+  };
+}
+
+function emptyHealth(warnings: AnalysisWarning[]): AnalysisHealth {
+  return {
+    filesAttempted: 0,
+    filesAnalyzed: 0,
+    filesSkipped: 0,
+    filesFailed: 0,
+    warningsCount: warnings.length,
+    status: warnings.some((w) => w.severity === 'error') ? 'degraded' : 'healthy',
+  };
+}
+
+/**
+ * Compute analysis health from collected stats and warnings.
+ *
+ * Rules (deterministic, intentionally simple):
+ * - If no files attempted: `healthy` (no work to fail at).
+ * - If failureRate (filesFailed / filesAttempted) >= 0.25: `partial`.
+ * - Else if any failures OR any `error`-severity warnings: `degraded`.
+ * - Else: `healthy`.
+ *
+ * `filesSkipped` (file does not exist on disk, e.g. deleted in diff) is expected
+ * and does not degrade health on its own.
+ */
+function computeHealth(
+  warnings: AnalysisWarning[],
+  stats: {
+    filesAttempted: number;
+    filesAnalyzed: number;
+    filesSkipped: number;
+    filesFailed: number;
+  },
+  graph: { importsAttempted?: number; importsResolved?: number } | null,
+): AnalysisHealth {
+  let importResolutionRate: number | undefined;
+  if (graph && graph.importsAttempted && graph.importsAttempted > 0) {
+    importResolutionRate = (graph.importsResolved ?? 0) / graph.importsAttempted;
+  }
+
+  const hasErrorWarning = warnings.some((w) => w.severity === 'error');
+  let status: AnalysisHealthStatus;
+  if (stats.filesAttempted === 0) {
+    status = hasErrorWarning ? 'degraded' : 'healthy';
+  } else {
+    const failureRate = stats.filesFailed / stats.filesAttempted;
+    if (failureRate >= 0.25) {
+      status = 'partial';
+    } else if (stats.filesFailed > 0 || hasErrorWarning) {
+      status = 'degraded';
+    } else {
+      status = 'healthy';
+    }
+  }
+
+  return {
+    filesAttempted: stats.filesAttempted,
+    filesAnalyzed: stats.filesAnalyzed,
+    filesSkipped: stats.filesSkipped,
+    filesFailed: stats.filesFailed,
+    warningsCount: warnings.length,
+    importResolutionRate,
+    status,
   };
 }

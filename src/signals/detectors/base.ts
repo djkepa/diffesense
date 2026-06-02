@@ -1114,6 +1114,7 @@ export class BaseDetector {
         );
       }
 
+      // eslint-disable-next-line no-empty
       if (/!\s*\w+\s*&&|!!\w+\s*&&|\?\.\[|\?\.\(/.test(line)) {
       }
 

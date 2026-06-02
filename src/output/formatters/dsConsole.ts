@@ -26,6 +26,7 @@ export interface ConsoleOutputConfig {
   topN?: number;
   details?: boolean;
   quiet?: boolean;
+  verbose?: boolean;
 }
 
 export function formatConsoleOutput(
@@ -36,11 +37,99 @@ export function formatConsoleOutput(
     return formatQuietOutput(result);
   }
 
+  let body: string;
   if (config.details) {
-    return formatDetailedOutput(result, config);
+    body = formatDetailedOutput(result, config);
+  } else {
+    body = formatDefaultOutput(result, config);
   }
 
-  return formatDefaultOutput(result, config);
+  if (config.verbose) {
+    const diag = formatVerboseDiagnostics(result);
+    if (diag) {
+      body = body + '\n' + diag;
+    }
+  } else {
+    // Non-verbose: show a one-line hint only if health is not healthy.
+    if (result.health && result.health.status !== 'healthy') {
+      body =
+        body +
+        '\n' +
+        chalk.yellow(
+          `Analysis health: ${result.health.status} (${result.health.warningsCount} warning(s)). ` +
+            `Run with ${chalk.cyan('--verbose')} for details.`,
+        ) +
+        '\n';
+    }
+  }
+
+  return body;
+}
+
+/**
+ * Render structured warnings + health stats grouped by phase.
+ * Only shown when --verbose is passed.
+ */
+function formatVerboseDiagnostics(result: AnalysisResult): string {
+  const lines: string[] = [];
+  const health = result.health;
+
+  lines.push('');
+  lines.push(chalk.bold.white('Analysis Diagnostics'));
+  lines.push(chalk.gray('─'.repeat(30)));
+
+  const statusColor =
+    health.status === 'healthy'
+      ? chalk.green
+      : health.status === 'degraded'
+        ? chalk.yellow
+        : chalk.red;
+  lines.push(`  Health:              ${statusColor.bold(health.status)}`);
+  lines.push(`  Files attempted:     ${health.filesAttempted}`);
+  lines.push(`  Files analyzed:      ${health.filesAnalyzed}`);
+  lines.push(`  Files skipped:       ${health.filesSkipped}` + chalk.dim(' (e.g. deleted)'));
+  lines.push(
+    `  Files failed:        ${health.filesFailed > 0 ? chalk.red(health.filesFailed) : '0'}`,
+  );
+  if (health.importResolutionRate !== undefined) {
+    const pct = (health.importResolutionRate * 100).toFixed(0);
+    lines.push(`  Import resolution:   ${pct}%` + chalk.dim(' of relative imports resolved'));
+  }
+  lines.push(`  Warnings:            ${health.warningsCount}`);
+  lines.push('');
+
+  if (result.warnings.length === 0) {
+    return lines.join('\n');
+  }
+
+  // Group warnings by phase.
+  const byPhase = new Map<string, typeof result.warnings>();
+  for (const w of result.warnings) {
+    const phase = w.phase || 'unknown';
+    const list = byPhase.get(phase) || [];
+    list.push(w);
+    byPhase.set(phase, list);
+  }
+
+  lines.push(chalk.bold.white('Warnings by phase'));
+  lines.push(chalk.gray('─'.repeat(30)));
+  for (const [phase, warns] of byPhase) {
+    lines.push(chalk.cyan(`  [${phase}]`) + chalk.dim(` (${warns.length})`));
+    for (const w of warns) {
+      const sev = w.severity || 'warning';
+      const icon =
+        sev === 'error' ? chalk.red('✖') : sev === 'warning' ? chalk.yellow('⚠') : chalk.blue('ℹ');
+      const code = chalk.dim(`[${w.code}]`);
+      const pathStr = w.path ? chalk.cyan(` ${w.path}`) : '';
+      lines.push(`    ${icon} ${code}${pathStr} ${w.message}`);
+      if (w.cause) {
+        lines.push(chalk.dim(`        cause: ${w.cause}`));
+      }
+    }
+  }
+  lines.push('');
+
+  return lines.join('\n');
 }
 
 function formatQuietOutput(result: AnalysisResult): string {
@@ -211,8 +300,8 @@ function formatDetailedOutput(result: AnalysisResult, config: ConsoleOutputConfi
           ev.severity === 'error'
             ? chalk.red('✖')
             : ev.severity === 'warning'
-            ? chalk.yellow('⚠')
-            : chalk.blue('ℹ');
+              ? chalk.yellow('⚠')
+              : chalk.blue('ℹ');
         const lineNum = ev.line ? chalk.gray(` :${ev.line}`) : '';
         lines.push(`    ${sevIcon} ${ev.message}${lineNum}`);
       }

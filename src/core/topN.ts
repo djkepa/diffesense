@@ -160,8 +160,8 @@ export function selectTopN(
           scoreDiff < 0.5
             ? 'very close in score'
             : scoreDiff < 1.0
-            ? 'close in score'
-            : 'lower risk score',
+              ? 'close in score'
+              : 'lower risk score',
       });
     }
   }

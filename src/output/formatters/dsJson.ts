@@ -35,7 +35,24 @@ export interface JsonOutput {
   };
   files: JsonIssue[];
   ignoredFiles: Array<{ path: string; reason: string }>;
-  warnings: Array<{ code: string; message: string; path?: string }>;
+  warnings: Array<{
+    code: string;
+    message: string;
+    path?: string;
+    phase?: string;
+    severity?: 'info' | 'warning' | 'error';
+    recoverable?: boolean;
+    cause?: string;
+  }>;
+  health: {
+    status: 'healthy' | 'degraded' | 'partial';
+    filesAttempted: number;
+    filesAnalyzed: number;
+    filesSkipped: number;
+    filesFailed: number;
+    warningsCount: number;
+    importResolutionRate?: number;
+  };
   evaluation: {
     outcome: 'PASS' | 'FAIL';
     blockers: Array<{ ruleId: string; message: string; file: string }>;
@@ -156,6 +173,18 @@ export function formatJsonOutput(
     }),
     ignoredFiles: result.ignoredFiles,
     warnings: result.warnings,
+    health: {
+      status: result.health.status,
+      filesAttempted: result.health.filesAttempted,
+      filesAnalyzed: result.health.filesAnalyzed,
+      filesSkipped: result.health.filesSkipped,
+      filesFailed: result.health.filesFailed,
+      warningsCount: result.health.warningsCount,
+      importResolutionRate:
+        result.health.importResolutionRate !== undefined
+          ? parseFloat(result.health.importResolutionRate.toFixed(3))
+          : undefined,
+    },
     evaluation: result.evaluation
       ? {
           outcome: result.exitCode === 0 ? 'PASS' : 'FAIL',

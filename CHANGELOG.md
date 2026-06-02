@@ -5,6 +5,25 @@ All notable changes to DiffeSense will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] - 2026-06-02
+
+### Added
+- Added structured analysis warnings for recoverable analysis failures.
+- Added analysis health metadata with `healthy`, `degraded`, and `partial` states.
+- Added `--verbose` CLI diagnostics for warnings, health status, file stats, and import resolution.
+- Added warnings and analysis health output to JSON formatter.
+- Added analysis health documentation.
+
+### Changed
+- Replaced selected silent analysis failure paths with structured warnings.
+- Updated README, LIMITATIONS, ROADMAP, and docs to describe analysis health and verbose diagnostics.
+
+### Tests
+- Added 13 analysis health tests.
+- Expanded the test suite to 438 passing tests.
+
+---
+
 ## [1.6.0] - Trust-First Release
 
 ### Added
