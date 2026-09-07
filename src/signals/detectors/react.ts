@@ -637,7 +637,7 @@ export class ReactDetector extends BaseDetector {
    */
   private detectPerformanceIssues(): Signal[] {
     const signals: Signal[] = [];
-    const { lines, content } = this.ctx;
+    const { lines } = this.ctx;
 
     for (let i = 0; i < lines.length; i++) {
       const lineNum = i + 1;
@@ -749,7 +749,7 @@ export class ReactDetector extends BaseDetector {
    */
   private detectNextPatterns(): Signal[] {
     const signals: Signal[] = [];
-    const { lines, content, filePath } = this.ctx;
+    const { lines, content } = this.ctx;
 
     if (!/from\s+['"]next/.test(content) && !/getServerSideProps|getStaticProps/.test(content)) {
       return signals;

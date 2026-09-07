@@ -1,10 +1,15 @@
 import { describe, it, expect } from 'vitest';
+import * as fs from 'fs';
+import * as path from 'path';
+import * as os from 'os';
 import {
   parseConfig,
   formatValidationErrors,
   getDefaultConfig,
-  DiffeSenseConfig,
+  DiffeSenseConfigSchema,
 } from '../src/config/schema';
+import { resolveConfig } from '../src/config/loader';
+import { applyPolicyPack } from '../src/policy/packs/loader';
 
 describe('Config Schema', () => {
   describe('parseConfig', () => {
@@ -235,6 +240,123 @@ describe('Config Schema', () => {
 
       expect(formatted).toContain('Warning');
       expect(formatted).toContain('deprecated');
+    });
+  });
+
+  describe('config file merging', () => {
+    /**
+     * mergeConfigs() in src/config/loader.ts handles an explicit list of
+     * top-level keys and silently drops anything not listed. `policyPack`,
+     * `detector`, `failOn` and `$schema` were all missing, so those settings
+     * were parsed, validated, and then thrown away — `failOn.minHighestRisk`
+     * in a config file had no effect at all.
+     *
+     * This test fails if a new top-level key is added to the schema without
+     * being handled in mergeConfigs.
+     */
+    it('carries every top-level schema key through resolveConfig', () => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'diffesense-merge-'));
+      try {
+        const configPath = path.join(tempDir, '.diffesense.yml');
+        fs.writeFileSync(
+          configPath,
+          `version: 1
+policyPack: enterprise
+profile: react
+detector: node
+scope:
+  base: develop
+failOn:
+  minHighestRisk: 6.5
+  minBlockers: 2
+  severityCounts:
+    HIGH: 3
+thresholds:
+  fail: 7.0
+output:
+  topN: 9
+topN: 9
+contextLines: 3
+ignore:
+  patterns:
+    - "**/legacy/**"
+patterns:
+  exclude:
+    - vendor
+actions:
+  mapping:
+    - pattern: "**/auth/**"
+      reviewers: ["@sec"]
+ownership:
+  useCodeowners: true
+customPatterns: []
+rules: []
+exceptions: []
+`,
+        );
+
+        const { config } = resolveConfig({ cwd: tempDir });
+
+        // Every key the schema accepts must survive the merge.
+        const schemaKeys = Object.keys(DiffeSenseConfigSchema.shape).filter((k) => k !== '$schema');
+        const dropped = schemaKeys.filter(
+          (k) => (config as Record<string, unknown>)[k] === undefined,
+        );
+        expect(dropped, `mergeConfigs drops: ${dropped.join(', ')}`).toEqual([]);
+      } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    });
+
+    it('applies failOn from the config file', () => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'diffesense-failon-'));
+      try {
+        fs.writeFileSync(
+          path.join(tempDir, '.diffesense.yml'),
+          'version: 1\nfailOn:\n  minHighestRisk: 2.5\n  severityCounts:\n    HIGH: 4\n',
+        );
+
+        const { config } = resolveConfig({ cwd: tempDir });
+        expect(config.failOn?.minHighestRisk).toBe(2.5);
+
+        const { effectiveConfig } = applyPolicyPack(undefined, config);
+        expect(effectiveConfig.failThreshold).toBe(2.5);
+        expect(effectiveConfig.severityCounts.HIGH).toBe(4);
+      } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    });
+
+    it('honours policyPack declared in the config file', () => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'diffesense-pack-'));
+      try {
+        fs.writeFileSync(
+          path.join(tempDir, '.diffesense.yml'),
+          'version: 1\npolicyPack: enterprise\n',
+        );
+
+        const { config } = resolveConfig({ cwd: tempDir });
+        const { pack } = applyPolicyPack(undefined, config);
+        expect(pack.name).toBe('enterprise');
+      } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    });
+
+    it('lets a CLI pack flag win over the config file', () => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'diffesense-pack2-'));
+      try {
+        fs.writeFileSync(
+          path.join(tempDir, '.diffesense.yml'),
+          'version: 1\npolicyPack: enterprise\n',
+        );
+
+        const { config } = resolveConfig({ cwd: tempDir });
+        const { pack } = applyPolicyPack('oss', config);
+        expect(pack.name).toBe('oss');
+      } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
     });
   });
 });

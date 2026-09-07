@@ -11,27 +11,52 @@ All signal detection uses regular expressions matched against source code lines.
 **What works well:**
 - Simple pattern matching (e.g., `useEffect(` without a dep array on the same line)
 - Keyword detection (e.g., `eval(`, `innerHTML`, `fetch(`)
-- Path-based classification (e.g., files in `auth/` or `payment/` directories)
 
 **What does not work well:**
 - Multi-line patterns that span several lines (e.g., a `useEffect` with the dep array 10 lines below)
-- Distinguishing between production code and comments/strings
 - Understanding scope, control flow, or dead code
 - Detecting issues that require type information (e.g., whether a variable is user input)
+- Path-based classification. Files under `auth/` or `payment/` get no special
+  treatment today — see [Auth and Payment Pattern Detection Is Not Wired In](#auth-and-payment-pattern-detection-is-not-wired-in).
 
-**Impact:** False positives will occur. A `fetch(` in a comment or a test helper will still be flagged. The confidence gate reduces this noise but does not eliminate it.
+**Partially addressed — strings and comments.** Security patterns (`sec-*`,
+the ones that can block a merge) are matched against source with single-line
+string literals and comments blanked out, so a dangerous construct that only
+*appears* in a string or comment is not flagged. This was not cosmetic:
+DiffeSense used to fail its own build because
+`src/output/signalDescriptions.ts` contains the literal
+`'eval() or new Function() executes arbitrary code'`.
 
-**Planned improvement:** Phase 2 will add negative patterns and multi-line context windows. Longer-term, critical signals (auth, security) may use lightweight AST parsing.
+The stripping is deliberately lightweight. It does **not** track a template
+literal or block comment spanning several lines, so `eval(` inside a multi-line
+template string can still be flagged. Non-security detectors still match raw
+lines.
+
+**Impact:** False positives will still occur. A `fetch(` in a test helper is
+still flagged. The confidence gate reduces the noise but does not eliminate it.
+
+**Planned improvement:** Phase 2 will add negative patterns and multi-line
+context windows. Longer-term, critical signals may use lightweight AST parsing.
 
 ---
 
 ## Blast-Radius Analysis Is Approximate
 
 The blast-radius number ("X dependents") is calculated by:
-1. Reading all project files
+1. Enumerating every source file in the project — including tests, and honouring
+   your `patterns.exclude`
 2. Extracting import/require statements via regex
 3. Attempting to resolve relative import paths
 4. Counting how many files directly or transitively import the changed file
+
+**Fixed in 1.7.0:** the dependency graph used to be built from the *changed*
+files only, so any importer outside the diff was invisible and blast radius
+reported 0 for almost every real pull request. The graph now spans the whole
+project. Cost is roughly 40 ms on a ~100-file repository; `--no-blast-radius`
+skips it.
+
+**Test files count as dependents.** A change that breaks twelve test files has
+a blast radius of twelve. Excluding them would be a silent undercount.
 
 **What is NOT resolved:**
 - TypeScript path aliases (`@/components/...`, `~utils/...`)
@@ -41,9 +66,14 @@ The blast-radius number ("X dependents") is calculated by:
 - CSS module imports, SVG imports, JSON imports (non-JS)
 - Webpack/Vite aliases configured outside tsconfig
 
-**Impact:** The blast-radius number is an undercount for projects using aliases and barrels, and should be treated as a rough lower bound. Confidence is always reported as "medium" regardless of actual resolution quality.
+**Impact:** The blast-radius number is an undercount for projects using aliases
+and barrels, and should be treated as a lower bound. Confidence is always
+reported as "medium" regardless of actual resolution quality — but
+`health.importResolutionRate` in the JSON output tells you what fraction of
+relative imports actually resolved, so you can judge for yourself.
 
-**Planned improvement:** Phase 4 will read `tsconfig.json` paths, handle barrels, and dynamically report confidence based on actual resolution success rate.
+**Planned improvement:** Phase 4 will read `tsconfig.json` paths, handle
+barrels, cache the graph, and set confidence from the real resolution rate.
 
 ---
 
@@ -87,21 +117,32 @@ It treats all detected code equally regardless of test coverage.
 ## Performance on Large Repositories
 
 Current performance characteristics:
-- **File reading is synchronous** — the dependency graph builder reads all files sequentially
-- **No incremental analysis** — every run re-analyzes all changed files from scratch
-- **Full graph rebuild** — the dependency graph is rebuilt on every run (no caching of the graph itself)
-- **Typical performance:** < 2 seconds for ~100 files, 5-10 seconds for ~500 files, potentially slower for larger repos
+- **File reading is synchronous** — the dependency graph builder reads every
+  project source file sequentially
+- **Full graph rebuild** — the graph is rebuilt on every run; only finished
+  analysis *results* are cached, not the graph or parsed files
+- **Typical performance:** ~0.3 s on a ~100-file repository, a few seconds at
+  ~500 files, slower beyond that
 
-The cache module stores *analysis results* but not the dependency graph or parsed file data.
+Because blast radius now walks the whole project rather than just the diff, a
+very large monorepo pays for it on every run. Use `--no-blast-radius` if that
+matters more than the dependent counts.
+
+**Planned improvement:** Phase 4 will cache the graph with mtime-based
+invalidation.
 
 ---
 
 ## CI Environment Limitations
 
 - DiffeSense requires `fetch-depth: 0` in GitHub Actions to access full git history
-- The tool reads environment variables for CI detection but does not post PR comments natively
-- Exit codes work correctly for CI gating, but markdown output must be captured and posted manually
-- No native GitHub Action exists yet (planned for Phase 5)
+- No reusable GitHub Action (`action.yml`) exists yet — planned for Phase 5.
+  `dsense ci github` generates a complete workflow (PR comment, commit status,
+  artifact upload) that you commit into your own repository
+- The CLI does not call the GitHub API itself; comment posting is done by the
+  generated workflow via `actions/github-script`
+- `--format json` and `--format markdown` write only their payload to stdout;
+  diagnostics go to stderr, so redirecting or piping either format is safe
 
 ---
 
@@ -133,6 +174,53 @@ Analysis health: degraded (1 warning(s)). Run with --verbose for details.
 Pass `--verbose` to see per-warning details (code, phase, file, cause), or read `health` and `warnings` from the JSON output. See [ANALYSIS_HEALTH.md](ANALYSIS_HEALTH.md) for the full schema and status rules.
 
 A `partial` health status means a large fraction of attempted files failed — treat the results as incomplete.
+
+---
+
+## Auth and Payment Pattern Detection Is Not Wired In
+
+This is the largest gap between what the tool advertises and what it does.
+
+`src/patterns/registry.ts` defines keyword patterns for `auth-boundary`,
+`payment-logic`, `permission-check`, `security-sensitive` and
+`session-management`, each weighted 0.7–0.9 and classed `critical`. They are
+implemented, and `src/signals/detectors/patternDetector.ts` can run them — but
+`getDetector()` never instantiates that detector, so **none of these signals
+are ever emitted**.
+
+Concretely, today:
+
+```ts
+// src/auth/login.ts
+export function authenticate(user) {
+  return login(user);
+}
+```
+
+produces `export-change` and `maint-unused-export`. No auth signal.
+
+**Why it has not simply been switched on:** these are `critical`-class,
+high-confidence patterns weighted up to 0.9, so enabling them shifts every
+score in every repository at once — `auth-boundary` alone would add about 1.35
+points to any file mentioning `login`. Turning that on without a calibration
+corpus trades a known gap for unknown noise, and noise is what makes teams
+disable a CI gate. It is the top item in [Phase 2](ROADMAP.md).
+
+**What this means for you:** DiffeSense reliably finds security *defects*
+(`eval`, injection, XSS sinks, weak crypto, secrets). It does not yet flag a
+file as risky merely because it is authentication or payment code.
+
+---
+
+## Scoring Ignores Blast Radius
+
+Blast radius is computed, displayed, and available in JSON, but it does not
+feed into the risk score. A one-line change to a file with 200 dependents
+scores the same as the same change to an isolated file.
+
+This is deliberate for now — weighting it would compound one uncalibrated
+number with another — but it means you should read blast radius yourself
+rather than expecting the score to reflect it.
 
 ---
 

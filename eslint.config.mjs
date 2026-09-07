@@ -5,7 +5,16 @@ export default tseslint.config(
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    ignores: ['dist/**', 'node_modules/**', 'coverage/**', 'scripts/**'],
+    // tests/fixtures holds sample source files that exist to be *read* by the
+    // analyzer, not compiled or linted. They deliberately contain the
+    // patterns the detectors look for.
+    ignores: [
+      'dist/**',
+      'node_modules/**',
+      'coverage/**',
+      'scripts/**',
+      'tests/fixtures/**',
+    ],
   },
   {
     rules: {

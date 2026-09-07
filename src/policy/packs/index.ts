@@ -7,6 +7,8 @@
  * - oss: Open-source friendly, focus on supply-chain and correctness
  */
 
+import { TIER1_CATEGORICAL_BLOCKERS, TIER2_CATEGORICAL_BLOCKERS } from '../criticalSignals';
+
 export type PolicyPackName = 'enterprise' | 'startup' | 'oss';
 
 export interface SeverityCounts {
@@ -20,6 +22,14 @@ export interface FailOnConfig {
   minHighestRisk: number;
   minBlockers: number;
   severityCounts: SeverityCounts;
+  /**
+   * Signal IDs that block merge on their own when detected with high
+   * confidence, regardless of the risk score.
+   *
+   * See `src/policy/criticalSignals.ts` for why score-based gating alone is
+   * not sufficient.
+   */
+  categoricalBlockers: readonly string[];
 }
 
 export interface CategoryWeights {
@@ -61,6 +71,7 @@ export const enterprisePack: PolicyPack = {
     minHighestRisk: 7.5,
     minBlockers: 1,
     severityCounts: { CRITICAL: 1, HIGH: 2 },
+    categoricalBlockers: [...TIER1_CATEGORICAL_BLOCKERS, ...TIER2_CATEGORICAL_BLOCKERS],
   },
   weights: {
     security: 1.3,
@@ -93,6 +104,7 @@ export const startupPack: PolicyPack = {
     minHighestRisk: 8.8,
     minBlockers: 1,
     severityCounts: { CRITICAL: 1 },
+    categoricalBlockers: TIER1_CATEGORICAL_BLOCKERS,
   },
   weights: {
     security: 1.2,
@@ -125,6 +137,7 @@ export const ossPack: PolicyPack = {
     minHighestRisk: 9.2,
     minBlockers: 1,
     severityCounts: { CRITICAL: 1 },
+    categoricalBlockers: TIER1_CATEGORICAL_BLOCKERS,
   },
   weights: {
     security: 1.3,

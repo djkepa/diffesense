@@ -6,12 +6,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import {
-  applyConfidenceGate,
-  assignDefaultConfidence,
-  assignDefaultConfidenceAll,
-  DEFAULT_GATE_CONFIG,
-} from '../src/core/confidenceGate';
+import { applyConfidenceGate, assignDefaultConfidence } from '../src/core/confidenceGate';
 import { classifySignals, calculateClassBasedRiskScore } from '../src/core/signalClasses';
 import { Signal } from '../src/signals/types';
 

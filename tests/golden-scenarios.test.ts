@@ -18,8 +18,7 @@ import * as path from 'path';
 import * as os from 'os';
 import { execSync } from 'child_process';
 import { analyze } from '../src/core/analyze';
-
-const FIXTURES_DIR = path.join(__dirname, 'fixtures', 'golden-scenarios');
+import { startupPack, enterprisePack, ossPack } from '../src/policy/packs/index';
 
 describe('Golden Scenarios', () => {
   let tempDir: string;
@@ -216,28 +215,80 @@ interface UserPayload {
         scope: 'working',
       });
 
-      // Expectations for auth changes:
-      // - Should detect auth-related signals
-      // - File should have elevated risk score
-      // - Should have "auth" or "security" related signals
       expect(result.files.length).toBeGreaterThan(0);
 
       const authFile = result.files.find((f) => f.path.includes('middleware'));
       expect(authFile).toBeDefined();
 
-      // Auth changes should have some risk (even small files get scored)
-      // Note: In a real project with more code, this would be higher
-      expect(authFile!.riskScore).toBeGreaterThanOrEqual(0);
+      // This fixture is a *correct* auth change (adds a public-route bypass and
+      // a session timeout), so it should be analyzed and scored but not
+      // blocked. The assertion here used to be `riskScore >= 0` — true for
+      // every possible input, which let the whole detection path regress
+      // silently. Assert the real contract instead: named signals, a real
+      // score, and a PASS.
+      expect(authFile!.signalTypes.length).toBeGreaterThan(0);
+      expect(authFile!.riskReasons.length).toBeGreaterThan(0);
+      expect(authFile!.gatedRiskScore).toBeLessThan(8);
+      expect(result.exitCode).toBe(0);
 
-      // Should detect relevant signals OR have evidence of changes
-      const hasRelevantSignals =
-        authFile!.signalTypes.length > 0 ||
-        authFile!.evidence.length > 0 ||
-        authFile!.riskReasons.length > 0;
+      // KNOWN GAP: no auth-specific signal fires here. The `auth-boundary`
+      // pattern in src/patterns/registry.ts is not reachable from
+      // getDetector(), so keyword-based auth detection does not run.
+      // See docs/LIMITATIONS.md — "Auth and payment pattern detection is
+      // not wired in". When that is fixed, tighten this to assert an
+      // auth-class signal and update the expectation below.
+      const authSpecific = authFile!.signalTypes.filter(
+        (id) => id.includes('auth') || id.includes('permission') || id.includes('session'),
+      );
+      expect(authSpecific).toEqual([]);
+    });
 
-      // For small test files, we may not trigger many signals
-      // The key contract is: auth files ARE analyzed and scored
-      expect(authFile).toBeDefined();
+    it('should block a genuinely dangerous auth change on every policy pack', async () => {
+      const authDir = path.join(tempDir, 'src', 'auth');
+      fs.mkdirSync(authDir, { recursive: true });
+
+      fs.writeFileSync(
+        path.join(authDir, 'middleware.ts'),
+        `export function authenticate(req: any, _res: any, next: any) {
+  const token = req.headers.authorization;
+  next();
+}
+`,
+      );
+      execSync('git add .', { cwd: tempDir, stdio: 'pipe' });
+      execSync('git commit -m "Initial auth"', { cwd: tempDir, stdio: 'pipe' });
+
+      // Disabled signature verification, RCE, and shell injection from
+      // request data — the canonical "must never merge" change.
+      fs.writeFileSync(
+        path.join(authDir, 'middleware.ts'),
+        `import { execSync } from 'child_process';
+import jwt from 'jsonwebtoken';
+
+export function authenticate(req: any, _res: any, next: any) {
+  const token = req.headers.authorization?.split(' ')[1];
+  const decoded: any = jwt.decode(token);
+  eval(req.query.callback);
+  execSync(\`audit-log --user \${req.query.user}\`);
+  req.user = decoded;
+  next();
+}
+`,
+      );
+
+      for (const pack of [startupPack, enterprisePack, ossPack]) {
+        const result = await analyze({
+          cwd: tempDir,
+          scope: 'working',
+          categoricalBlockers: pack.failOn.categoricalBlockers,
+          severityCounts: pack.failOn.severityCounts,
+        });
+
+        expect(result.exitCode, `${pack.name} must FAIL on eval + shell injection`).toBe(1);
+        expect(result.failReasons.length, `${pack.name} must explain the failure`).toBeGreaterThan(
+          0,
+        );
+      }
     });
   });
 

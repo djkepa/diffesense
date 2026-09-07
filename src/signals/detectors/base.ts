@@ -5,7 +5,6 @@
 import {
   Signal,
   SignalClass,
-  Severity,
   Confidence,
   SignalCategory,
   ChangedRange,
@@ -93,6 +92,30 @@ export class BaseDetector {
     const start = Math.max(0, startLine - 1);
     const end = endLine ? Math.min(this.ctx.lines.length, endLine) : start + 1;
     return this.ctx.lines.slice(start, end).join('\n');
+  }
+
+  private codeOnlyLinesCache?: string[];
+
+  /**
+   * The source with string literals and comments blanked out, line-for-line.
+   *
+   * Security patterns must not match text that only *mentions* a dangerous
+   * construct. DiffeSense used to flag its own `signalDescriptions.ts` for
+   * "Dynamic code execution" because it contains the literal
+   * `'eval() or new Function() executes arbitrary code'` — and once critical
+   * signals became merge blockers, that false positive failed the build.
+   *
+   * Matched regions are replaced with spaces rather than removed, so column
+   * offsets, line numbers and snippets all stay accurate. Deliberately
+   * lightweight: it handles the single-line cases that produce nearly all of
+   * these false positives, and does not attempt to track multi-line template
+   * literals or block comments spanning many lines.
+   */
+  protected getCodeOnlyLines(): string[] {
+    if (this.codeOnlyLinesCache) return this.codeOnlyLinesCache;
+
+    this.codeOnlyLinesCache = this.ctx.lines.map((line) => stripLiteralsAndComments(line));
+    return this.codeOnlyLinesCache;
   }
 
   protected createSignal(params: {
@@ -755,13 +778,19 @@ export class BaseDetector {
    */
   protected detectSecurity(): Signal[] {
     const signals: Signal[] = [];
-    const { lines, content, filePath } = this.ctx;
+    const { lines, filePath } = this.ctx;
+
+    // Security patterns are matched against code with string literals and
+    // comments blanked out. A dangerous construct that only appears inside a
+    // string or a comment is a documentation mention, not a call — and these
+    // signals can block a merge, so a false positive here is expensive.
+    const codeLines = this.getCodeOnlyLines();
 
     for (let i = 0; i < lines.length; i++) {
       const lineNum = i + 1;
       if (!this.shouldAnalyzeLine(lineNum)) continue;
 
-      const line = lines[i];
+      const line = codeLines[i];
 
       if (/\beval\s*\(|new\s+Function\s*\(/.test(line)) {
         signals.push(
@@ -1065,7 +1094,7 @@ export class BaseDetector {
    */
   protected detectCorrectness(): Signal[] {
     const signals: Signal[] = [];
-    const { lines, content } = this.ctx;
+    const { lines } = this.ctx;
 
     for (let i = 0; i < lines.length; i++) {
       const lineNum = i + 1;
@@ -1077,7 +1106,10 @@ export class BaseDetector {
         const hasAwait = /await\s/.test(line);
         const hasThen = /\.then\s*\(/.test(lines.slice(i, i + 3).join(''));
         const hasCatch = /\.catch\s*\(/.test(lines.slice(i, i + 5).join(''));
-        if (!hasAwait && !hasThen) {
+        // hasCatch was computed and then left out of the condition, so
+        // `fetch(url).catch(handleError)` — a correctly handled promise —
+        // was reported as an unhandled one.
+        if (!hasAwait && !hasThen && !hasCatch) {
           signals.push(
             this.createSignal({
               id: 'cor-unhandled-promise',
@@ -1428,4 +1460,70 @@ export class BaseDetector {
 
     return signals;
   }
+}
+
+/**
+ * Blank out string literals and comments in a single line of source.
+ *
+ * Replaces their contents with spaces so that indices, line length and
+ * downstream snippet extraction stay aligned with the original text.
+ *
+ * Handles: `'...'`, `"..."`, `` `...` `` (including escapes), `// ...` to end
+ * of line, and a block comment opened and closed on the same line. A block
+ * comment left open at end of line blanks the remainder of that line only.
+ */
+export function stripLiteralsAndComments(line: string): string {
+  const out = line.split('');
+  let i = 0;
+
+  while (i < line.length) {
+    const ch = line[i];
+    const next = line[i + 1];
+
+    if (ch === '/' && next === '/') {
+      for (let j = i; j < line.length; j++) out[j] = ' ';
+      break;
+    }
+
+    if (ch === '/' && next === '*') {
+      let j = i;
+      while (j < line.length) {
+        const isEnd = line[j] === '*' && line[j + 1] === '/';
+        out[j] = ' ';
+        if (isEnd) {
+          out[j + 1] = ' ';
+          j += 2;
+          break;
+        }
+        j++;
+      }
+      i = j;
+      continue;
+    }
+
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const quote = ch;
+      let j = i + 1;
+      while (j < line.length) {
+        if (line[j] === '\\') {
+          out[j] = ' ';
+          if (j + 1 < line.length) out[j + 1] = ' ';
+          j += 2;
+          continue;
+        }
+        if (line[j] === quote) {
+          j++;
+          break;
+        }
+        out[j] = ' ';
+        j++;
+      }
+      i = j;
+      continue;
+    }
+
+    i++;
+  }
+
+  return out.join('');
 }

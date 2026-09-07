@@ -17,7 +17,6 @@ import {
   cleanExpiredSuppressions,
   getSuppressionsHash,
   applySuppressions,
-  getActiveSuppressions,
   isSuppressed,
   getSuppressionKey,
   calculateSpecificity,

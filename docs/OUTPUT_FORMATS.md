@@ -37,7 +37,7 @@ Summary
 - Changed: 12 files  |  Analyzed: 12  |  Ignored: 0  |  Warnings: 0
 - Highest risk: 4.0/10  |  Blockers: 0  |  Exit code: 0
 
-Top 3 risky files
+Top 5 risky files
 Risk  Sev   Blast  File                           Why (top reasons)
 4.0   MED   0      src/components/MosaicModule.tsx   behavioral side-effects
 ```
@@ -175,10 +175,11 @@ $ dsense --format json
 ```json
 {
   "schemaVersion": "1.0.0",
-  "toolVersion": "1.1.0",
+  "toolVersion": "1.7.0",
   "success": true,
   "exitCode": 0,
   "status": "PASS",
+  "failReasons": [],
   "meta": {
     "cwd": "/home/user/my-app",
     "repo": "my-app",
@@ -198,15 +199,17 @@ $ dsense --format json
     "warningCount": 0,
     "highestRisk": 4.0,
     "blockerCount": 0,
-    "topN": 3
+    "topN": 5
   },
   "files": [
     {
       "path": "src/components/MosaicModule.tsx",
       "riskScore": 4.0,
+      "gatedRiskScore": 2.0,
       "severity": "MED",
-      "blastRadius": 0,
+      "blastRadius": 7,
       "signalTypes": ["network-axios", "dom-manipulation"],
+      "blockingSignalTypes": ["network-axios"],
       "reasons": ["behavioral side-effects"],
       "evidence": [
         { "line": 128, "message": "Axios request", "severity": "warning" }
@@ -215,16 +218,56 @@ $ dsense --format json
   ],
   "ignoredFiles": [],
   "warnings": [],
+  "health": {
+    "status": "healthy",
+    "filesAttempted": 12,
+    "filesAnalyzed": 12,
+    "filesSkipped": 0,
+    "filesFailed": 0,
+    "warningsCount": 0,
+    "importResolutionRate": 0.982
+  },
   "evaluation": null
 }
 ```
 
-**Features:**
-- ✅ Structured, machine-readable
-- ✅ Complete metadata (tool, version, timestamp)
-- ✅ Status field in summary
-- ✅ Full evidence and actions
-- ✅ Easy to parse and integrate
+### Guarantees
+
+`--format json` and `--format markdown` are contracts. See
+[Public Contract → Machine-Readable Output](PUBLIC_CONTRACT.md#machine-readable-output)
+for the full statement; in short:
+
+- **stdout carries only the payload.** `Auto-detected scope: …`,
+  `Using cached result …` and `Using policy pack …` go to **stderr**, so both
+  of these are safe:
+
+  ```bash
+  dsense --format json > report.json
+  dsense --format json | jq -r '.status'
+  ```
+
+- **The payload is always emitted** — including when nothing changed, and
+  including under `--quiet`. You never get an empty body or a human sentence.
+- **Exactly one JSON document**, `--determinism-check` included (its data is
+  merged into the same object rather than appended).
+- **`files` contains every analyzed file**, sorted by severity.
+  `summary.topN` reports what the console view *would* have shown; it does not
+  truncate this array.
+- **Large payloads are complete** — output is not truncated at the pipe buffer.
+- **Paths are relative** to the repository root, forward-slashed on every
+  platform.
+
+### Key fields
+
+| Field | Meaning |
+|-------|---------|
+| `status` / `exitCode` | `PASS`/0, `FAIL`/1, `ERROR`/2 |
+| `failReasons` | Why the run failed; empty on PASS |
+| `files[].riskScore` | Displayed score (all signals) |
+| `files[].gatedRiskScore` | The score that decides PASS/FAIL |
+| `files[].blockingSignalTypes` | Signals that cleared the confidence gate |
+| `files[].blastRadius` | Project-wide dependent count |
+| `health` | Whether the analysis was complete — see [ANALYSIS_HEALTH.md](ANALYSIS_HEALTH.md) |
 
 **Status Values:**
 - `"PASS"` - No blockers (exit code 0)

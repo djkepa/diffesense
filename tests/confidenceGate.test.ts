@@ -11,7 +11,7 @@ import {
   meetsImpactThreshold,
   DEFAULT_GATE_CONFIG,
 } from '../src/core/confidenceGate';
-import { Signal, Confidence } from '../src/signals/types';
+import { Signal } from '../src/signals/types';
 
 function createSignal(overrides: Partial<Signal>): Signal {
   return {

@@ -94,7 +94,7 @@ Summary
 - Changed: 5 files  |  Analyzed: 5  |  Ignored: 0  |  Warnings: 0
 - Highest risk: 8.2/10  |  Blockers: 1  |  Exit code: 1
 
-Top 3 risky files
+Top 5 risky files
 Risk  Sev       Blast  File                      Why (top reasons)
 8.2   CRITICAL  12     src/auth/login.ts         auth-sensitive; complex logic
 ```
@@ -221,7 +221,7 @@ thresholds:
   fail: 7.0
   warn: 5.0
 
-topN: 3
+topN: 5
 
 ignore:
   - "**/legacy/**"
@@ -291,7 +291,7 @@ dsense --explain-ignore
 ### High Risk Score?
 
 ```bash
-# See all issues (not just top 3)
+# See all issues (not just the top 5)
 dsense --show-all
 
 # Use stricter profile
@@ -404,7 +404,7 @@ No! Use `--commit HEAD` or `--range HEAD~5..HEAD` to analyze existing commits.
 Yes! Analyze the PR diff: `dsense --base main --format markdown`
 
 **Q: How do I reduce noise?**
-Use `--top 3` (default), `--quiet`, or adjust `thresholds` in config.
+Lower `--top N` (the default is 5), use `--quiet`, or adjust `failOn` in config.
 
 **Q: What if I disagree with a signal?**
 Add to `exceptions` in config, or adjust profile thresholds.
@@ -418,7 +418,7 @@ No. ~2s for 50 files. Use `--no-blast-radius` for even faster analysis.
 
 - 📖 [Full Documentation](CLI_REFERENCE.md)
 - 🐛 [Report Issues](https://github.com/djkepa/diffesense/issues)
-- 💬 [Discussions](https://github.com/djkepa/diffesense/discussions)
+- 🔒 [Security policy](../SECURITY.md)
 
 ---
 

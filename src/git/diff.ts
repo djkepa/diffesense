@@ -40,10 +40,11 @@ export function getChangedFiles(options: DiffOptions): ChangedFile[] {
   let args: string[];
 
   switch (scope) {
-    case 'branch':
+    case 'branch': {
       const remote = detectUpstreamRemote(cwd, base);
       args = ['diff', '--name-status', remote ? `${remote}/${base}...HEAD` : `${base}...HEAD`];
       break;
+    }
     case 'staged':
       args = ['diff', '--cached', '--name-status'];
       break;
@@ -51,10 +52,11 @@ export function getChangedFiles(options: DiffOptions): ChangedFile[] {
     case 'worktree':
       args = ['diff', '--name-status'];
       break;
-    case 'commit':
+    case 'commit': {
       const commitRef = options.commit || 'HEAD';
       args = ['diff', '--name-status', `${commitRef}^..${commitRef}`];
       break;
+    }
     case 'range':
       if (!options.range) {
         throw new Error('Range scope requires --range option');
@@ -96,7 +98,7 @@ export function getChangedFiles(options: DiffOptions): ChangedFile[] {
  * Detect the upstream remote for a branch
  * Returns 'origin' if it exists, otherwise checks for other common remotes
  */
-function detectUpstreamRemote(cwd: string, branch: string): string | null {
+function detectUpstreamRemote(cwd: string, _branch: string): string | null {
   const originCheck = spawnSync('git', ['remote', 'get-url', 'origin'], {
     cwd,
     stdio: 'pipe',

@@ -41,7 +41,9 @@ export function buildDependencyGraph(
     try {
       const content = fs.readFileSync(fullPath, 'utf-8');
       const imports = extractImports(content);
-      const relativePath = path.relative(rootPath, fullPath);
+      // Graph keys are always forward-slashed so lookups match on Windows,
+      // where path.relative() yields backslashes.
+      const relativePath = path.relative(rootPath, fullPath).replace(/\\/g, '/');
 
       dependencies.set(relativePath, new Set());
 

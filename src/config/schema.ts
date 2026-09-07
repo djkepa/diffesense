@@ -127,6 +127,13 @@ export const FailOnSchema = z
     minHighestRisk: z.number().min(0).max(10).optional().describe('Fail if highest risk >= this'),
     minBlockers: z.number().int().min(0).optional().describe('Fail if blockers >= this'),
     severityCounts: SeverityCountsSchema.describe('Fail based on severity counts'),
+    categoricalBlockers: z
+      .array(z.string())
+      .optional()
+      .describe(
+        'Signal IDs that block merge on their own when detected with high confidence, ' +
+          'regardless of risk score. Overrides the policy pack default; [] disables escalation.',
+      ),
   })
   .optional();
 
@@ -272,7 +279,9 @@ export function parseConfig(data: unknown): ValidationResult {
     }
 
     if (Array.isArray(config.ignore)) {
-      (config as any).ignore = { patterns: config.ignore };
+      // Normalise the shorthand array form to the object form. includeTests
+      // and includeConfig carry the schema's own defaults.
+      config.ignore = { patterns: config.ignore, includeTests: false, includeConfig: false };
     }
 
     if (config.actions?.testMap) {

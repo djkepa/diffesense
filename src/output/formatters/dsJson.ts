@@ -2,6 +2,7 @@ import { AnalysisResult } from '../../core/analyze';
 import { sortFilesBySeverity } from '../../core/severity';
 import { VERSION, SCHEMA_VERSION } from '../../version';
 import { getSignalDescription, parseRiskReason } from '../signalDescriptions';
+import { CRITICAL_SIGNAL_RULE_ID } from '../../policy/criticalSignals';
 
 export interface JsonOutput {
   schemaVersion: string;
@@ -9,6 +10,8 @@ export interface JsonOutput {
   success: boolean;
   exitCode: 0 | 1 | 2;
   status: 'PASS' | 'FAIL' | 'ERROR';
+  /** Why the run failed. Empty on PASS. */
+  failReasons: string[];
   meta: {
     cwd: string;
     repo: string;
@@ -76,6 +79,8 @@ export interface JsonIssue {
   severity: 'LOW' | 'MED' | 'HIGH' | 'CRITICAL';
   blastRadius: number;
   signalTypes: string[];
+  /** Subset of signalTypes that cleared the confidence gate as high-impact. */
+  blockingSignalTypes: string[];
   reasons: string[];
   signals: JsonSignal[];
   evidence: Array<{
@@ -100,8 +105,13 @@ export function formatJsonOutput(
   config: { topN?: number; showAll?: boolean } = {},
 ): string {
   const topN = config.topN || 5;
-  const sorted = sortFilesBySeverity(result.files);
-  const topFiles = config.showAll ? sorted : sorted.slice(0, topN);
+
+  // JSON is a machine contract: it always carries every analyzed file, sorted
+  // by severity. topN is a human noise budget and would silently hide files
+  // from CI consumers, dashboards and jq queries — `summary.topN` reports what
+  // the console view would have shown so callers can reproduce it themselves.
+  const files = sortFilesBySeverity(result.files);
+  const visibleCount = config.showAll ? files.length : Math.min(topN, files.length);
 
   const repoName = result.meta.cwd.split(/[/\\]/).pop() || 'unknown';
   const range = result.meta.isDiffAnalysis ? `${result.meta.base}...HEAD` : 'full';
@@ -115,6 +125,7 @@ export function formatJsonOutput(
     success: result.success,
     exitCode: result.exitCode,
     status,
+    failReasons: result.failReasons ?? [],
     meta: {
       cwd: result.meta.cwd,
       repo: repoName,
@@ -136,9 +147,9 @@ export function formatJsonOutput(
       warningCount: result.summary.warningCount,
       highestRisk: parseFloat(result.summary.highestRisk.toFixed(1)),
       blockerCount: result.summary.blockerCount,
-      topN: topFiles.length,
+      topN: visibleCount,
     },
-    files: topFiles.map((file) => {
+    files: files.map((file) => {
       // Extract signal IDs from reasons and enrich with descriptions
       const signalIds = extractSignalIds(file.riskReasons);
       const enrichedSignals: JsonSignal[] = signalIds.map((id) => {
@@ -157,9 +168,10 @@ export function formatJsonOutput(
         path: file.path,
         riskScore: parseFloat(file.riskScore.toFixed(1)),
         gatedRiskScore: parseFloat(file.gatedRiskScore.toFixed(1)),
-        severity: file.severity as any,
+        severity: file.severity,
         blastRadius: file.blastRadius,
         signalTypes: file.signalTypes,
+        blockingSignalTypes: file.blockingSignalTypes ?? [],
         reasons: file.riskReasons,
         signals: enrichedSignals,
         evidence: file.evidence.map((ev) => ({
@@ -190,12 +202,12 @@ export function formatJsonOutput(
           outcome: result.exitCode === 0 ? 'PASS' : 'FAIL',
           blockers: result.evaluation.blockers.map((b) => ({
             ruleId: b.ruleId,
-            message: `File riskScore >= threshold`,
+            message: describeRule(b.ruleId),
             file: b.file.path,
           })),
           warnings: result.evaluation.warnings.map((w) => ({
             ruleId: w.ruleId,
-            message: `File riskScore in warning range`,
+            message: describeRule(w.ruleId),
             file: w.file.path,
           })),
         }
@@ -203,6 +215,19 @@ export function formatJsonOutput(
   };
 
   return JSON.stringify(output, null, 2);
+}
+
+/**
+ * Human-readable description of why a rule matched.
+ *
+ * Previously hardcoded to "File riskScore >= threshold", which became wrong
+ * once rules other than the threshold rule could produce blockers.
+ */
+function describeRule(ruleId: string): string {
+  if (ruleId === CRITICAL_SIGNAL_RULE_ID) {
+    return 'High-confidence critical security signal — blocks regardless of risk score';
+  }
+  return `Matched policy rule: ${ruleId}`;
 }
 
 /**

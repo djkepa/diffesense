@@ -292,6 +292,38 @@ function extractImports(content: string): string[] {
   return imports.filter((imp) => imp.startsWith('.') || imp.startsWith('/'));
 }
 
+/**
+ * Enumerate every source file in the project, for dependency-graph purposes.
+ *
+ * This deliberately differs from the set of *analyzed* files:
+ *
+ * - Blast radius answers "who imports this file", so the graph must cover the
+ *   whole project, not just the diff. Building it from the changed files alone
+ *   reports 0 dependents for any file whose importers are outside the diff —
+ *   i.e. almost every real pull request.
+ * - Tests and config files are included. A change that breaks twelve test
+ *   files has a blast radius of twelve; excluding them is a silent undercount.
+ *
+ * User `patterns.exclude` is still honoured so that vendored or generated
+ * directories stay out of the graph.
+ */
+export function findProjectFiles(
+  rootPath: string,
+  options: { excludePatterns?: string[] } = {},
+  warnings: AnalysisWarning[] = [],
+): string[] {
+  return findSourceFiles(
+    rootPath,
+    {
+      rootPath,
+      excludePatterns: options.excludePatterns,
+      includeTests: true,
+      includeConfig: true,
+    },
+    warnings,
+  );
+}
+
 function findSourceFiles(
   rootPath: string,
   options: AnalyzeOptions,

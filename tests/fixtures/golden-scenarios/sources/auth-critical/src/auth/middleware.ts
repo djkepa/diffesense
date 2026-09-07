@@ -1,6 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
-import { createHash } from 'crypto';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'fallback-secret';
 const SESSION_TIMEOUT = 3600000;

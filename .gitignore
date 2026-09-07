@@ -33,3 +33,6 @@ coverage/
 # DiffeSense cache
 .diffesense/
 
+# Local benchmark output (scripts/baseline-metrics.js)
+baseline-results.json
+

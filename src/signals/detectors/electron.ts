@@ -80,13 +80,7 @@ export class ElectronDetector extends BaseDetector {
    */
   private detectElectronIPC(): Signal[] {
     const signals: Signal[] = [];
-    const { lines, filePath } = this.ctx;
-
-    const isMainProcess =
-      filePath.includes('/main/') ||
-      filePath.includes('main.ts') ||
-      filePath.includes('main.js') ||
-      filePath.includes('background');
+    const { lines } = this.ctx;
 
     for (let i = 0; i < lines.length; i++) {
       const lineNum = i + 1;
@@ -209,7 +203,7 @@ export class ElectronDetector extends BaseDetector {
    */
   private detectElectronSecurity(): Signal[] {
     const signals: Signal[] = [];
-    const { lines, content } = this.ctx;
+    const { lines } = this.ctx;
 
     for (let i = 0; i < lines.length; i++) {
       const lineNum = i + 1;
@@ -433,7 +427,7 @@ export class ElectronDetector extends BaseDetector {
    */
   private detectTauriCommands(): Signal[] {
     const signals: Signal[] = [];
-    const { lines, filePath } = this.ctx;
+    const { lines } = this.ctx;
 
     for (let i = 0; i < lines.length; i++) {
       const lineNum = i + 1;

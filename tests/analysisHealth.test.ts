@@ -52,6 +52,7 @@ function makeResult(overrides: Partial<AnalysisResult> = {}): AnalysisResult {
   return {
     success: true,
     exitCode: 0,
+    failReasons: [],
     meta: {
       cwd: '/tmp/repo',
       scope: 'branch',

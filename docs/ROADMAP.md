@@ -6,20 +6,33 @@ Phases are ordered by priority. Each phase builds on the previous one.
 
 ---
 
-## Current State (v1.x)
+## Current State (v1.7)
 
 DiffeSense currently provides:
-- Regex-based signal detection for JS/TS files
+- Regex-based signal detection for JS/TS files, with string literals and
+  comments stripped before matching security patterns
 - Class-based scoring (critical > behavioral > maintainability)
 - Confidence gating to reduce false-positive noise
-- Blast-radius estimation via regex-based import analysis
-- Policy packs (startup, enterprise, oss)
-- CLI with console, markdown, and JSON output
-- Basic caching for repeat analysis
+- Categorical security blockers — a high-confidence `eval()`, shell injection
+  or SQL injection blocks the merge regardless of score
+- Aggregate severity-count fail policy (e.g. "2+ HIGH files")
+- Explainable failures via `failReasons` in every output format
+- Project-wide blast-radius estimation via regex-based import analysis
+- Policy packs (startup, enterprise, oss), honoured from CLI *and* config file
+- CLI with console, markdown, and JSON output; machine formats guaranteed
+  parseable on stdout
+- Result caching keyed on the resolved fail policy and config file contents
+- Analysis health + structured warnings (`--verbose`)
+
+**Not yet provided**, despite being described in earlier docs:
+- Keyword-based auth / payment / permission detection (implemented in
+  `src/patterns/registry.ts` but not reachable from the default detector)
+- Blast radius as an input to the risk score
+- A reusable GitHub Action
 
 ---
 
-## Phase 1: Trust & Credibility (current)
+## Phase 1: Trust & Credibility — complete
 
 **Goal:** Make the project honest, well-documented, and approachable for contributors.
 
@@ -43,9 +56,21 @@ The following error-handling improvements were targeted for Phase 2 and the firs
 - [x] Track "files attempted vs. analyzed vs. failed" in `health`
 - [x] Add `health` field to `AnalysisResult` (see [ANALYSIS_HEALTH.md](ANALYSIS_HEALTH.md))
 
-**Still deferred (Phase 2B+):**
+**Delivered in 1.7.0 (Phase 2B):**
+- [x] Machine-readable output contract — stdout carries only the payload,
+      diagnostics on stderr, no truncation, always emitted
+- [x] Blast radius computed over the whole project, not just the diff
+- [x] Categorical security escalation, so detection actually gates
+- [x] String-literal and comment stripping for security patterns
+- [x] `failOn` / `policyPack` honoured from config files (the loader was
+      dropping them)
+- [x] Cache key covers the config file and the resolved fail policy
+- [x] Tests are typechecked (`tsconfig.test.json`) — several type-level
+      contract tests had silently stopped enforcing anything
+
+**Still deferred (Phase 2C+):**
 - Audit remaining silent catches outside the analyzer (determinism, CLI helpers)
-- Negative patterns and detection accuracy work
+- Wire in the pattern registry with calibration — see below
 - Precision/recall benchmark
 
 ---
@@ -57,6 +82,16 @@ The following error-handling improvements were targeted for Phase 2 and the firs
 - [x] Replace silent `catch {}` blocks with structured warning collection *(Phase 2A)*
 - [x] Add `health` to AnalysisResult *(Phase 2A)*
 - [x] Add `--verbose` flag for surfacing internal warnings *(Phase 2A)*
+- [ ] **Wire in `src/patterns/registry.ts`** — `auth-boundary`,
+      `payment-logic`, `permission-check`, `security-sensitive`,
+      `session-management`. These are `critical`-class, high-confidence,
+      weighted up to 0.9, so switching them on shifts every score in every
+      repository. Needs a calibration corpus first (Phase 6) or tightened
+      patterns, otherwise it trades a known gap for unknown noise. **Top
+      priority — it is the largest gap between what the README promises and
+      what the tool does.**
+- [ ] Multi-line string-literal and block-comment tracking (the current
+      stripping is single-line only)
 - [ ] Add negative patterns (e.g., don't flag `useEffect` in test files)
 - [ ] Improve multi-line pattern matching for hooks detection
 - [ ] Add false-positive suppression learning (track suppress frequency per signal)
@@ -69,6 +104,8 @@ The following error-handling improvements were targeted for Phase 2 and the firs
 
 **Goal:** Users understand exactly why a file scored high and can tune behavior.
 
+- [x] Show the gated score alongside the raw score when they diverge
+- [x] Explain every FAIL via `failReasons`
 - [ ] Show top 3 contributing signals per file in default output
 - [ ] Add full score breakdown to `--details` mode
 - [ ] Expose `riskBreakdown` in JSON output
@@ -82,12 +119,15 @@ The following error-handling improvements were targeted for Phase 2 and the firs
 
 **Goal:** Make dependency impact numbers trustworthy for real-world TypeScript projects.
 
+- [x] Build the graph over the whole project (was diff-scoped, reporting 0)
+- [x] Report the real import resolution rate in `health`
 - [ ] Read `tsconfig.json` paths for alias resolution
 - [ ] Handle barrel files (index.ts re-exports)
 - [ ] Track actual resolution success rate and expose in output
 - [ ] Set confidence dynamically based on resolution rate
 - [ ] Cache dependency graph with mtime-based invalidation
-- [ ] Only build graph for files reachable from the changed set
+- [ ] Restrict the graph to files reachable from the changed set, once caching
+      makes that safe
 - [ ] Support monorepo workspace references
 
 ---
@@ -97,7 +137,10 @@ The following error-handling improvements were targeted for Phase 2 and the firs
 **Goal:** First-class GitHub Actions integration that "just works."
 
 - [ ] Create `action.yml` for a reusable GitHub Action
-- [ ] Post markdown summary as PR comment
+- [x] Markdown output is safe to redirect and pipe (contract-tested)
+- [x] `dsense ci github` generates a working workflow with PR comments and a
+      commit status (its `jq` invocation was previously malformed)
+- [ ] Post markdown summary as PR comment from a reusable action
 - [ ] Support `GITHUB_STEP_SUMMARY` for native GitHub Actions output
 - [ ] Add `--ci` flag that auto-detects CI environment
 - [ ] Handle `GITHUB_TOKEN` for comment posting

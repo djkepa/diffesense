@@ -27,6 +27,7 @@ import {
 } from '../policy/packs';
 import { applyPolicyPack } from '../policy/packs/loader';
 import { createCache, buildCacheKeyComponents } from '../cache';
+import { findConfigFile, resolveConfig } from '../config/loader';
 import {
   addSuppression,
   removeSuppression,
@@ -36,6 +37,48 @@ import {
   isExpired,
   SuppressionScope,
 } from '../core/suppressions';
+
+/**
+ * Output formats whose stdout must stay machine-parseable.
+ *
+ * Nothing but the formatted payload may be written to stdout for these.
+ * Progress and diagnostic messages go to stderr via logDiagnostic().
+ */
+const MACHINE_READABLE_FORMATS = new Set(['json', 'markdown']);
+
+function isMachineReadableFormat(format: string): boolean {
+  return MACHINE_READABLE_FORMATS.has(format);
+}
+
+/**
+ * Write a progress/diagnostic line to stderr.
+ *
+ * These are diagnostics, not results, so they belong on stderr regardless of
+ * format. Terminals still show them; `dsense --format json > out.json` does not.
+ */
+function logDiagnostic(message: string): void {
+  process.stderr.write(`${message}\n`);
+}
+
+/**
+ * Write the final payload to stdout and set the exit code.
+ *
+ * Deliberately does NOT call process.exit(). When stdout is a pipe, writes are
+ * asynchronous, and process.exit() tears the process down before the pipe
+ * drains — `dsense --format json | jq` was silently truncated at the 64 KB
+ * pipe buffer, producing invalid JSON on any non-trivial repository. (Shell
+ * redirection to a file happened to work, which is why it went unnoticed.)
+ *
+ * Setting `process.exitCode` instead lets Node flush stdout and exit on its
+ * own once the event loop drains, which preserves both the full payload and
+ * the exit code that CI gates on.
+ */
+function writeOutputAndSetExitCode(output: string, exitCode: number): void {
+  process.exitCode = exitCode;
+  if (output) {
+    process.stdout.write(`${output}\n`);
+  }
+}
 
 const program = new Command();
 
@@ -107,7 +150,8 @@ program
 
     if (options.json) {
       const jsonConfig = {
-        $schema: 'https://diffesense.dev/schemas/config-1.0.json',
+        // No $schema: there is no hosted config schema to point at yet.
+        // A dangling URL makes editors report a fetch error on every open.
         policyPack,
         detector: 'auto',
         failOn: {
@@ -836,10 +880,10 @@ jobs:
           dsense --base \${{ github.event.pull_request.base.ref }} --policy-pack enterprise --format json > report.json || true
           dsense --base \${{ github.event.pull_request.base.ref }} --policy-pack enterprise --format markdown --details > report.md || true
 
-          EXIT_CODE=\$(cat report.json | jq -r '.summary.exitCode 
-          RISK=\$(cat report.json | jq -r '.summary.highestRisk 
-          echo "exit_code=\$EXIT_CODE" >> \$GITHUB_OUTPUT
-          echo "risk=\$RISK" >> \$GITHUB_OUTPUT
+          EXIT_CODE=$(jq -r '.exitCode' report.json)
+          RISK=$(jq -r '.summary.highestRisk' report.json)
+          echo "exit_code=$EXIT_CODE" >> $GITHUB_OUTPUT
+          echo "risk=$RISK" >> $GITHUB_OUTPUT
 
       - name: Post PR Comment
         uses: actions/github-script@v7
@@ -965,7 +1009,7 @@ diffesense:
     - dsense --base $CI_MERGE_REQUEST_TARGET_BRANCH_NAME --format markdown > report.md || true
     - cat report.md
     - |
-      EXIT_CODE=$(cat report.json | jq -r '.summary.exitCode 
+      EXIT_CODE=$(jq -r '.exitCode' report.json)
       if [ "$EXIT_CODE" = "1" ]; then
         echo "High-risk changes detected"
       fi
@@ -1060,15 +1104,22 @@ async function performAnalysis(options: CLIAnalysisOptions): Promise<CliAnalysis
   if (options.clearCache) {
     const cleared = cache.clear();
     if (!quiet) {
-      console.log(chalk.dim(`Cleared ${cleared} cache entries`));
+      logDiagnostic(chalk.dim(`Cleared ${cleared} cache entries`));
     }
   }
 
   const policyPackName = options.policyPack as PolicyPackName | undefined;
-  const { pack: activePack, effectiveConfig } = applyPolicyPack(policyPackName);
+
+  // Resolve the user's config here so the pack can be merged with it.
+  // Previously applyPolicyPack() was called with no config, so every
+  // `failOn` setting in .diffesense.yml — minHighestRisk, severityCounts,
+  // categoricalBlockers — was silently ignored while still being documented
+  // by `dsense init` and accepted by the schema.
+  const { config: userConfig } = resolveConfig({ configPath: options.config, cwd });
+  const { pack: activePack, effectiveConfig } = applyPolicyPack(policyPackName, userConfig);
 
   if (!quiet && policyPackName && isValidPolicyPack(policyPackName)) {
-    console.log(chalk.dim(`Using policy pack: ${activePack.name}`));
+    logDiagnostic(chalk.dim(`Using policy pack: ${activePack.name}`));
   }
 
   let resolvedScope: DiffScope;
@@ -1079,13 +1130,22 @@ async function performAnalysis(options: CLIAnalysisOptions): Promise<CliAnalysis
   } else if (options.range) {
     resolvedScope = 'range';
   } else if (options.scope) {
-    resolvedScope = (options.scope === 'worktree' ? 'working' : options.scope) as DiffScope;
+    // An unrecognised scope used to fall through to an empty diff and exit 0.
+    // A typo like `--scope stagd` produced a silent PASS in CI.
+    const normalized = options.scope === 'worktree' ? 'working' : options.scope;
+    const validScopes: DiffScope[] = ['branch', 'staged', 'working', 'commit', 'range'];
+    if (!validScopes.includes(normalized as DiffScope)) {
+      throw new Error(
+        `Invalid scope: '${options.scope}'. Expected one of: ${validScopes.join(', ')}`,
+      );
+    }
+    resolvedScope = normalized as DiffScope;
   } else {
     const detected = autoDetectScope(cwd);
     resolvedScope = detected.scope;
     scopeAutoDetected = true;
     if (!quiet) {
-      console.log(chalk.dim(`Auto-detected scope: ${resolvedScope} (${detected.reason})`));
+      logDiagnostic(chalk.dim(`Auto-detected scope: ${resolvedScope} (${detected.reason})`));
     }
   }
 
@@ -1127,6 +1187,24 @@ async function performAnalysis(options: CLIAnalysisOptions): Promise<CliAnalysis
 
   const suppressionsHash = getSuppressionsHash(cwd);
 
+  // The config *file* has to be part of the cache key. Without it, editing
+  // .diffesense.yml to tighten policy and re-running returns the stale PASS
+  // that was cached under the old policy.
+  let configFileContent = '';
+  try {
+    const configFilePath = options.config
+      ? path.isAbsolute(options.config)
+        ? options.config
+        : path.join(cwd, options.config)
+      : findConfigFile(cwd);
+    if (configFilePath && fs.existsSync(configFilePath)) {
+      configFileContent = fs.readFileSync(configFilePath, 'utf-8');
+    }
+  } catch {
+    // Unreadable config is reported by resolveConfig; for cache-key purposes
+    // an empty string just means "no config contribution".
+  }
+
   const cacheKeyComponents = buildCacheKeyComponents({
     cwd,
     scope: resolvedScope,
@@ -1141,6 +1219,10 @@ async function performAnalysis(options: CLIAnalysisOptions): Promise<CliAnalysis
       includeConfig: options.includeConfig,
       skipBlastRadius: options.blastRadius === false,
       analyzeAll: options.all,
+      // Resolved fail policy — a pack default change must invalidate the cache.
+      categoricalBlockers: [...effectiveConfig.categoricalBlockers],
+      severityCounts: effectiveConfig.severityCounts,
+      configFile: configFileContent,
     },
     suppressionsHash,
   });
@@ -1154,7 +1236,7 @@ async function performAnalysis(options: CLIAnalysisOptions): Promise<CliAnalysis
     result = cached.data;
     if (!quiet) {
       const savedTime = cached.computeTimeMs - (Date.now() - startTime);
-      console.log(chalk.dim(`Using cached result (saved ~${Math.max(0, savedTime)}ms)`));
+      logDiagnostic(chalk.dim(`Using cached result (saved ~${Math.max(0, savedTime)}ms)`));
     }
   } else {
     result = await analyze({
@@ -1174,6 +1256,8 @@ async function performAnalysis(options: CLIAnalysisOptions): Promise<CliAnalysis
       fullFileAnalysis: options.diffFocus === false,
       classBasedScoring: options.classScoring,
       analyzeAll: options.all,
+      categoricalBlockers: effectiveConfig.categoricalBlockers,
+      severityCounts: effectiveConfig.severityCounts,
     });
 
     if (result.success && useCache) {
@@ -1182,12 +1266,66 @@ async function performAnalysis(options: CLIAnalysisOptions): Promise<CliAnalysis
     }
   }
 
+  const outputConfig = {
+    showAll: options.showAll || false,
+    topN: options.top ?? effectiveConfig.topN,
+    details: options.details ?? effectiveConfig.details,
+    quiet,
+    verbose: options.verbose || false,
+    policyPack: activePack.name,
+  };
+
+  /**
+   * Format the payload for the selected output format.
+   *
+   * Machine-readable formats always return their full payload, even when there
+   * is nothing to report and even under --quiet, so that downstream parsers
+   * (jq, PR bots, dashboards) never receive an empty or human-readable body.
+   */
+  const formatResult = (r: import('../core/analyze').AnalysisResult): string => {
+    switch (format) {
+      case 'markdown':
+        return formatMarkdownOutput(r, outputConfig);
+      case 'json':
+        return formatJsonOutput(r, outputConfig);
+      default:
+        return formatConsoleOutput(r, outputConfig);
+    }
+  };
+
   if (!result.success) {
+    if (isMachineReadableFormat(format)) {
+      return {
+        output: formatResult(result),
+        exitCode: 2,
+        summary: {
+          changedCount: 0,
+          analyzedCount: 0,
+          highestRisk: 0,
+          blockerCount: 0,
+          warningCount: 0,
+        },
+      };
+    }
     return {
       output: chalk.red(result.error || 'Analysis failed'),
       exitCode: 2,
       summary: {
         changedCount: 0,
+        analyzedCount: 0,
+        highestRisk: 0,
+        blockerCount: 0,
+        warningCount: 0,
+      },
+    };
+  }
+
+  if (result.summary.analyzedCount === 0 && isMachineReadableFormat(format)) {
+    return {
+      output: formatResult(result),
+      exitCode: result.exitCode,
+      summary: {
+        changedCount: result.summary.changedCount,
         analyzedCount: 0,
         highestRisk: 0,
         blockerCount: 0,
@@ -1244,7 +1382,14 @@ ${chalk.yellow('Tip:')} Run DiffeSense from the git root directory:
     };
   }
 
-  if (quiet && result.summary.blockerCount === 0 && result.summary.warningCount === 0) {
+  // --quiet suppresses the clean-run report for humans only. Machine-readable
+  // formats keep emitting their payload so CI consumers always get valid data.
+  if (
+    quiet &&
+    !isMachineReadableFormat(format) &&
+    result.summary.blockerCount === 0 &&
+    result.summary.warningCount === 0
+  ) {
     return {
       output: '',
       exitCode: 0,
@@ -1258,27 +1403,7 @@ ${chalk.yellow('Tip:')} Run DiffeSense from the git root directory:
     };
   }
 
-  const outputConfig = {
-    showAll: options.showAll || false,
-    topN: options.top ?? effectiveConfig.topN,
-    details: options.details ?? effectiveConfig.details,
-    quiet,
-    verbose: options.verbose || false,
-    policyPack: activePack.name,
-  };
-
-  let output: string;
-
-  switch (format) {
-    case 'markdown':
-      output = formatMarkdownOutput(result, outputConfig);
-      break;
-    case 'json':
-      output = formatJsonOutput(result, outputConfig);
-      break;
-    default:
-      output = formatConsoleOutput(result, outputConfig);
-  }
+  let output: string = formatResult(result);
 
   if (determinismCheck) {
     const {
@@ -1324,10 +1449,16 @@ ${chalk.yellow('Tip:')} Run DiffeSense from the git root directory:
       },
     );
 
-    output += '\n';
     if (format === 'json') {
-      output += formatDeterminismJson(deterministmResult);
+      // Merge into the existing payload — appending would emit two
+      // concatenated JSON objects, which is not parseable.
+      const merged = {
+        ...JSON.parse(output),
+        ...JSON.parse(formatDeterminismJson(deterministmResult)),
+      };
+      output = JSON.stringify(merged, null, 2);
     } else {
+      output += '\n';
       output += formatDeterminismResult(deterministmResult);
     }
   }
@@ -1351,13 +1482,10 @@ ${chalk.yellow('Tip:')} Run DiffeSense from the git root directory:
 async function runAnalysis(options: CLIAnalysisOptions): Promise<void> {
   try {
     const result = await performAnalysis(options);
-    if (result.output) {
-      console.log(result.output);
-    }
-    process.exit(result.exitCode);
+    writeOutputAndSetExitCode(result.output, result.exitCode);
   } catch (error) {
     console.error(chalk.red('Error:'), error instanceof Error ? error.message : error);
-    process.exit(2);
+    process.exitCode = 2;
   }
 }
 

@@ -24,6 +24,8 @@ export interface EffectiveConfig {
   failThreshold: number;
   minBlockers: number;
   severityCounts: SeverityCounts;
+  /** Signal IDs that block on their own — see policy/criticalSignals.ts. */
+  categoricalBlockers: readonly string[];
   topN: number;
   details: boolean;
   weights: CategoryWeights;
@@ -37,7 +39,16 @@ export function applyPolicyPack(
   packName: PolicyPackName | undefined,
   config?: Partial<DiffeSenseConfig>,
 ): AppliedPolicyPack {
-  const resolvedPackName = packName && isValidPolicyPack(packName) ? packName : DEFAULT_POLICY_PACK;
+  // Precedence: CLI flag > config file > built-in default.
+  // The config file's `policyPack` used to be ignored entirely, even though
+  // `dsense init` writes it into every generated config.
+  const configPackName = config?.policyPack;
+  const resolvedPackName =
+    packName && isValidPolicyPack(packName)
+      ? packName
+      : configPackName && isValidPolicyPack(configPackName)
+        ? (configPackName as PolicyPackName)
+        : DEFAULT_POLICY_PACK;
   const pack = getPolicyPack(resolvedPackName);
 
   const effectiveConfig: EffectiveConfig = {
@@ -51,6 +62,8 @@ export function applyPolicyPack(
       ...config?.failOn?.severityCounts,
     },
 
+    categoricalBlockers: config?.failOn?.categoricalBlockers ?? pack.failOn.categoricalBlockers,
+
     topN: config?.output?.topN ?? config?.topN ?? pack.defaults.topN,
     details: config?.output?.details ?? pack.defaults.details,
 
@@ -61,60 +74,39 @@ export function applyPolicyPack(
 }
 
 /**
- * Check if analysis should fail based on policy pack rules
+ * Aggregate severity-count policy.
+ *
+ * Per-file rules cannot express "two HIGH files fail even though neither alone
+ * crosses the threshold", so packs declare that as `failOn.severityCounts` and
+ * it is evaluated here, once, over the whole run.
+ *
+ * ## Gated scores only
+ *
+ * `counts` MUST be derived from each file's `gatedRiskScore`, never its raw
+ * `riskScore`. System invariant 1 is that PASS/FAIL depends only on the gated
+ * score — a file with a high raw score built entirely from low-confidence
+ * guesses must not fail the build. Passing raw-score severities here would
+ * break that invariant (and its contract test).
+ *
+ * Thresholds are inclusive: `{ HIGH: 2 }` fails at two HIGH files.
  */
-export function shouldFailAnalysis(
-  effectiveConfig: EffectiveConfig,
-  analysisResult: {
-    highestRisk: number;
-    blockerCount: number;
-    severityCounts: { CRITICAL: number; HIGH: number; MED: number; LOW: number };
-  },
+export function evaluateSeverityCountPolicy(
+  severityCounts: SeverityCounts,
+  counts: { CRITICAL: number; HIGH: number; MED: number; LOW: number },
 ): { shouldFail: boolean; reasons: string[] } {
   const reasons: string[] = [];
 
-  if (analysisResult.highestRisk >= effectiveConfig.failThreshold) {
-    reasons.push(
-      `Highest risk ${analysisResult.highestRisk.toFixed(1)} >= threshold ${
-        effectiveConfig.failThreshold
-      }`,
-    );
+  const levels: Array<keyof SeverityCounts> = ['CRITICAL', 'HIGH', 'MED', 'LOW'];
+
+  for (const level of levels) {
+    const limit = severityCounts[level];
+    if (limit === undefined) continue;
+    if (counts[level] >= limit) {
+      reasons.push(`${counts[level]} ${level} file(s) — policy fails at ${limit} (by gated score)`);
+    }
   }
 
-  if (analysisResult.blockerCount >= effectiveConfig.minBlockers) {
-    reasons.push(
-      `Blockers ${analysisResult.blockerCount} >= minimum ${effectiveConfig.minBlockers}`,
-    );
-  }
-
-  const { severityCounts } = effectiveConfig;
-
-  if (
-    severityCounts.CRITICAL !== undefined &&
-    analysisResult.severityCounts.CRITICAL >= severityCounts.CRITICAL
-  ) {
-    reasons.push(
-      `CRITICAL count ${analysisResult.severityCounts.CRITICAL} >= limit ${severityCounts.CRITICAL}`,
-    );
-  }
-
-  if (
-    severityCounts.HIGH !== undefined &&
-    analysisResult.severityCounts.HIGH >= severityCounts.HIGH
-  ) {
-    reasons.push(
-      `HIGH count ${analysisResult.severityCounts.HIGH} >= limit ${severityCounts.HIGH}`,
-    );
-  }
-
-  if (severityCounts.MED !== undefined && analysisResult.severityCounts.MED >= severityCounts.MED) {
-    reasons.push(`MED count ${analysisResult.severityCounts.MED} >= limit ${severityCounts.MED}`);
-  }
-
-  return {
-    shouldFail: reasons.length > 0,
-    reasons,
-  };
+  return { shouldFail: reasons.length > 0, reasons };
 }
 
 /**

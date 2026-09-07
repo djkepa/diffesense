@@ -148,7 +148,7 @@ export class ReactNativeDetector extends BaseDetector {
    */
   private detectPlatformPatterns(): Signal[] {
     const signals: Signal[] = [];
-    const { lines, filePath } = this.ctx;
+    const { lines } = this.ctx;
 
     for (let i = 0; i < lines.length; i++) {
       const lineNum = i + 1;
@@ -267,9 +267,7 @@ export class ReactNativeDetector extends BaseDetector {
    */
   private detectNavigation(): Signal[] {
     const signals: Signal[] = [];
-    const { lines, content } = this.ctx;
-
-    const usesReactNavigation = /from\s+['"]@react-navigation\//.test(content);
+    const { lines } = this.ctx;
 
     for (let i = 0; i < lines.length; i++) {
       const lineNum = i + 1;

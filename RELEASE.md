@@ -6,11 +6,25 @@ This document describes the release process for DiffeSense.
 
 Before releasing a new version:
 
-- [ ] All tests pass (`npm test`)
-- [ ] Build succeeds (`npm run build`)
-- [ ] Version synced in `package.json` and `src/version.ts`
-- [ ] CHANGELOG.md updated
-- [ ] Documentation updated if needed
+Run everything CI runs, in this order:
+
+- [ ] `npm run typecheck` — src **and** tests (`tsconfig.test.json`)
+- [ ] `npm run lint` — must be 0 errors and 0 warnings
+- [ ] `npm run format:check`
+- [ ] `npm test` — all suites green
+- [ ] `npm run build` — also verifies `package.json` ↔ `src/version.ts`
+
+Then:
+
+- [ ] CHANGELOG.md has an entry, including **Upgrade notes** for any behavior
+      change
+- [ ] Docs updated for anything user-visible. The ones that go stale first:
+      `README.md` (version in the example output), `docs/PUBLIC_CONTRACT.md`,
+      `docs/POLICY_PACKS.md` (pack tables), `ARCHITECTURE.md`
+- [ ] `docs/api-schema.json` matches `AnalysisResult`
+      (`tests/apiSchema.contract.test.ts` enforces this)
+- [ ] `npm pack --dry-run` — confirm only `dist/`, README and LICENSE ship
+- [ ] Self-check: `node dist/cli/dsense.js --scope branch --base main`
 
 ---
 
@@ -36,21 +50,32 @@ npm run build
 ## Release Steps
 
 ```bash
-# 1. Ensure clean state
+# 1. Clean state + full verification
 git status
-npm test
-npm run build
+npm run typecheck && npm run lint && npm run format:check && npm test && npm run build
 
-# 2. Commit and tag
+# 2. Commit and tag (annotated, v-prefixed — matches existing tags)
 git add -A
-git commit -m "Release: vX.Y.Z"
+git commit -m "chore(release): prepare vX.Y.Z"
 git tag -a vX.Y.Z -m "vX.Y.Z - Brief description"
 
 # 3. Push and publish
 git push origin main
 git push origin vX.Y.Z
 npm publish
+
+# 4. Create the GitHub Release from the CHANGELOG entry
+gh release create vX.Y.Z --title "vX.Y.Z" --notes-file <(sed -n '/## \[X.Y.Z\]/,/^---$/p' CHANGELOG.md)
 ```
+
+> `npm publish` runs `prepublishOnly` (build + test) as a safety net, and
+> `postversion` pushes commits and tags if you use `npm version`.
+
+### Known gaps in past releases
+
+- `v1.3.0` is on npm but has no git tag.
+- No GitHub Releases have been published for any tag yet. Step 4 above closes
+  that going forward; consider backfilling the existing tags.
 
 ---
 
@@ -70,4 +95,4 @@ npm publish
 
 ---
 
-*Last updated: January 2026*
+*Last updated: June 2026*

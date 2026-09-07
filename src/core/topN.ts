@@ -239,7 +239,7 @@ function generateRationaleString(
   return parts.join('; ');
 }
 
-function generateFactors(result: RuleResult, rank: number): string[] {
+function generateFactors(result: RuleResult, _rank: number): string[] {
   const factors: string[] = [];
 
   factors.push(`risk ${result.file.riskScore.toFixed(1)}/10`);

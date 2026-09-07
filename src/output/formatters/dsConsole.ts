@@ -1,15 +1,22 @@
 import chalk from 'chalk';
 import * as path from 'path';
 import { AnalysisResult } from '../../core/analyze';
-import { getRiskSeverity, getSeverityColor, sortFilesBySeverity } from '../../core/severity';
+import { sortFilesBySeverity } from '../../core/severity';
 import { getActiveSuppressions } from '../../core/suppressions';
 import { VERSION } from '../../version';
-import {
-  parseRiskReason,
-  formatReasonDefault,
-  formatReasonDetailed,
-  getSignalDescription,
-} from '../signalDescriptions';
+import { formatReasonDefault, formatReasonDetailed } from '../signalDescriptions';
+
+/**
+ * Render a file path for the terminal.
+ *
+ * Paths stay relative to the repo root: that is what the docs show, what the
+ * JSON and Markdown formatters emit, and what a reviewer can paste. Absolute
+ * paths also leaked the developer's directory layout into CI logs.
+ */
+function displayPath(filePath: string, cwd: string): string {
+  const rel = path.isAbsolute(filePath) ? path.relative(cwd, filePath) : filePath;
+  return rel.replace(/\\/g, '/');
+}
 
 export interface OutputContext {
   scope: string;
@@ -154,6 +161,10 @@ function formatDefaultOutput(result: AnalysisResult, config: ConsoleOutputConfig
       chalk.bgRed.white.bold(' FAIL ') +
         chalk.red(` ${result.summary.blockerCount} blocking issue(s) detected`),
     );
+    // Always say why. A FAIL the reader cannot explain is a FAIL they disable.
+    for (const reason of result.failReasons) {
+      lines.push(chalk.red(`  ✖ ${formatFailReason(reason, cwd)}`));
+    }
   } else {
     lines.push(chalk.bgYellow.black.bold(' ERROR ') + chalk.yellow(' Analysis encountered errors'));
   }
@@ -170,15 +181,20 @@ function formatDefaultOutput(result: AnalysisResult, config: ConsoleOutputConfig
     }
 
     for (const file of topFiles) {
-      const absolutePath = path.isAbsolute(file.path) ? file.path : path.join(cwd, file.path);
-      const clickablePath = absolutePath.replace(/\\/g, '/');
-
       const sevBadge = formatSeverityBadge(file.severity);
       const riskScore = formatRiskScore(file.riskScore);
 
-      lines.push(`${sevBadge} ${riskScore}`);
+      // Show the gated score whenever it differs from the displayed one.
+      // Otherwise the output reads "HIGH 7.6/10" next to "PASS", and the user
+      // has no way to know that only 5.6 of those points can affect the gate.
+      const gatedNote =
+        Math.abs(file.riskScore - file.gatedRiskScore) >= 0.05
+          ? chalk.dim(` (gated ${file.gatedRiskScore.toFixed(1)} for PASS/FAIL)`)
+          : '';
 
-      lines.push(chalk.cyan.underline(clickablePath));
+      lines.push(`${sevBadge} ${riskScore}${gatedNote}`);
+
+      lines.push(chalk.cyan(displayPath(file.path, cwd)));
 
       if (file.riskReasons.length > 0) {
         for (const reason of file.riskReasons) {
@@ -240,7 +256,7 @@ function formatDefaultOutput(result: AnalysisResult, config: ConsoleOutputConfig
   return lines.join('\n');
 }
 
-function formatDetailedOutput(result: AnalysisResult, config: ConsoleOutputConfig): string {
+function formatDetailedOutput(result: AnalysisResult, _config: ConsoleOutputConfig): string {
   const lines: string[] = [];
   const cwd = result.meta.cwd;
 
@@ -262,12 +278,8 @@ function formatDetailedOutput(result: AnalysisResult, config: ConsoleOutputConfi
   }
 
   for (const file of sorted) {
-    const absolutePath = path.isAbsolute(file.path) ? file.path : path.join(cwd, file.path);
-    const clickablePath = absolutePath.replace(/\\/g, '/');
-
     const sevBadge = formatSeverityBadge(file.severity);
-    lines.push(`${sevBadge} ${chalk.bold.white(file.path)}`);
-    lines.push(chalk.cyan.underline(clickablePath));
+    lines.push(`${sevBadge} ${chalk.bold.white(displayPath(file.path, cwd))}`);
     lines.push('');
 
     lines.push(chalk.gray('  ┌─ Risk Score:       ') + formatRiskScore(file.riskScore));
@@ -338,10 +350,29 @@ function formatDetailedOutput(result: AnalysisResult, config: ConsoleOutputConfi
       }`,
     );
     lines.push(`  Warnings:  ${chalk.yellow(result.evaluation.warnings.length)}`);
+    if (result.failReasons.length > 0) {
+      lines.push('');
+      lines.push(chalk.red('  Why it failed:'));
+      for (const reason of result.failReasons) {
+        lines.push(chalk.red(`    ✖ ${formatFailReason(reason, cwd)}`));
+      }
+    }
     lines.push('');
   }
 
   return lines.join('\n');
+}
+
+/**
+ * Fail reasons carry file paths from the analysis layer, which may be
+ * absolute. Normalise them the same way as everything else on screen.
+ */
+function formatFailReason(reason: string, cwd: string): string {
+  const separator = reason.indexOf(': ');
+  if (separator === -1) return reason;
+  const maybePath = reason.slice(0, separator);
+  if (!maybePath.includes('/') && !maybePath.includes('\\')) return reason;
+  return `${displayPath(maybePath, cwd)}${reason.slice(separator)}`;
 }
 
 function formatSeverityBadge(severity: string): string {
