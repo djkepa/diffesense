@@ -25,6 +25,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Must run before Test: the machine-output contract suite drives the
+      # built CLI as a subprocess, because the bug it guards against was in
+      # how stdout and stderr were used. Also verifies package.json ↔
+      # src/version.ts are in sync.
+      - name: Build
+        run: npm run build
+
       - name: Typecheck
         run: npm run typecheck
 
