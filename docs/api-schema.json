@@ -1,18 +1,20 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://diffesense.dev/schemas/analysis-result-v1.json",
+  "$id": "https://raw.githubusercontent.com/djkepa/diffesense/main/docs/api-schema.json",
   "title": "DiffeSense Analysis Result",
-  "description": "Structured result from the analyze() API. This schema is versioned and stable.",
+  "description": "Structured result from the analyze() API. This schema is versioned and stable; see docs/PUBLIC_CONTRACT.md. Kept in sync with AnalysisResult by tests/apiSchema.contract.test.ts.",
   "version": "1.0.0",
   "type": "object",
   "required": [
     "success",
     "exitCode",
+    "failReasons",
     "meta",
     "summary",
     "files",
     "ignoredFiles",
     "warnings",
+    "health",
     "config"
   ],
   "properties": {
@@ -26,7 +28,11 @@
     },
     "exitCode": {
       "type": "integer",
-      "enum": [0, 1, 2],
+      "enum": [
+        0,
+        1,
+        2
+      ],
       "description": "Exit code: 0=pass, 1=fail (blockers), 2=error"
     },
     "meta": {
@@ -42,21 +48,52 @@
         "timestamp"
       ],
       "properties": {
-        "cwd": { "type": "string", "description": "Working directory" },
+        "cwd": {
+          "type": "string",
+          "description": "Working directory"
+        },
         "scope": {
           "type": "string",
-          "enum": ["branch", "staged", "worktree", "commit", "range"],
+          "enum": [
+            "branch",
+            "staged",
+            "worktree",
+            "commit",
+            "range"
+          ],
           "description": "Analysis scope"
         },
-        "base": { "type": "string", "description": "Base branch for comparison" },
-        "branch": { "type": ["string", "null"], "description": "Current branch name" },
-        "profile": { "type": "string", "description": "Profile used for analysis" },
+        "base": {
+          "type": "string",
+          "description": "Base branch for comparison"
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Current branch name"
+        },
+        "profile": {
+          "type": "string",
+          "description": "Profile used for analysis"
+        },
         "detector": {
           "type": "string",
-          "enum": ["auto", "generic", "react", "vue", "angular", "node"],
+          "enum": [
+            "auto",
+            "generic",
+            "react",
+            "vue",
+            "angular",
+            "node"
+          ],
           "description": "Detector profile"
         },
-        "configSource": { "type": "string", "description": "Where config was loaded from" },
+        "configSource": {
+          "type": "string",
+          "description": "Where config was loaded from"
+        },
         "isDiffAnalysis": {
           "type": "boolean",
           "description": "Whether analyzing diff vs full files"
@@ -80,18 +117,42 @@
         "infoCount"
       ],
       "properties": {
-        "changedCount": { "type": "integer", "minimum": 0, "description": "Total changed files" },
-        "analyzedCount": { "type": "integer", "minimum": 0, "description": "Files analyzed" },
-        "ignoredCount": { "type": "integer", "minimum": 0, "description": "Files ignored" },
+        "changedCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Total changed files"
+        },
+        "analyzedCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Files analyzed"
+        },
+        "ignoredCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Files ignored"
+        },
         "highestRisk": {
           "type": "number",
           "minimum": 0,
           "maximum": 10,
           "description": "Highest risk score"
         },
-        "blockerCount": { "type": "integer", "minimum": 0, "description": "Number of blockers" },
-        "warningCount": { "type": "integer", "minimum": 0, "description": "Number of warnings" },
-        "infoCount": { "type": "integer", "minimum": 0, "description": "Number of info items" }
+        "blockerCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of blockers"
+        },
+        "warningCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of warnings"
+        },
+        "infoCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of info items"
+        }
       }
     },
     "files": {
@@ -99,9 +160,22 @@
       "description": "Analyzed files with risk scores",
       "items": {
         "type": "object",
-        "required": ["path", "riskScore", "blastRadius", "evidence", "riskReasons", "signalTypes"],
+        "required": [
+          "path",
+          "riskScore",
+          "gatedRiskScore",
+          "severity",
+          "blastRadius",
+          "evidence",
+          "riskReasons",
+          "signalTypes",
+          "blockingSignalTypes"
+        ],
         "properties": {
-          "path": { "type": "string", "description": "File path relative to cwd" },
+          "path": {
+            "type": "string",
+            "description": "Path relative to the repository root, forward-slashed."
+          },
           "riskScore": {
             "type": "number",
             "minimum": 0,
@@ -110,7 +184,12 @@
           },
           "severity": {
             "type": "string",
-            "enum": ["LOW", "MED", "HIGH", "CRITICAL"],
+            "enum": [
+              "LOW",
+              "MED",
+              "HIGH",
+              "CRITICAL"
+            ],
             "description": "Risk severity level (derived from riskScore)"
           },
           "blastRadius": {
@@ -122,24 +201,84 @@
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["message", "severity"],
+              "required": [
+                "message",
+                "severity"
+              ],
               "properties": {
-                "line": { "type": "integer", "description": "Line number (optional)" },
-                "message": { "type": "string", "description": "Evidence message" },
-                "severity": { "type": "string", "enum": ["error", "warning", "info"] },
-                "tag": { "type": "string", "description": "Evidence tag/category" }
+                "line": {
+                  "type": "integer",
+                  "description": "Line number (optional)"
+                },
+                "message": {
+                  "type": "string",
+                  "description": "Evidence message"
+                },
+                "severity": {
+                  "type": "string",
+                  "enum": [
+                    "error",
+                    "warning",
+                    "info"
+                  ]
+                },
+                "tag": {
+                  "type": "string",
+                  "description": "Evidence tag/category"
+                }
               }
             }
           },
           "riskReasons": {
             "type": "array",
-            "items": { "type": "string" },
+            "items": {
+              "type": "string"
+            },
             "description": "Human-readable risk explanations"
           },
           "signalTypes": {
             "type": "array",
-            "items": { "type": "string" },
+            "items": {
+              "type": "string"
+            },
             "description": "Signal type IDs detected"
+          },
+          "gatedRiskScore": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10,
+            "description": "The score that decides PASS/FAIL \u2014 only signals that cleared the confidence gate. riskScore is what output displays."
+          },
+          "blockingSignalTypes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Signal ids the confidence gate classified as high-impact."
+          },
+          "gateStats": {
+            "type": "object",
+            "description": "Confidence-gate counts for this file.",
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "blocking": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "High confidence + critical/behavioral \u2014 can affect PASS/FAIL."
+              },
+              "advisory": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "filtered": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Low confidence \u2014 hidden unless --details."
+              }
+            }
           }
         }
       }
@@ -149,21 +288,48 @@
       "description": "Files that were ignored with reasons",
       "items": {
         "type": "object",
-        "required": ["path", "reason"],
+        "required": [
+          "path",
+          "reason"
+        ],
         "properties": {
-          "path": { "type": "string", "description": "Ignored file path" },
-          "reason": { "type": "string", "description": "Why file was ignored" }
+          "path": {
+            "type": "string",
+            "description": "Ignored file path"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why file was ignored"
+          }
         }
       }
     },
     "evaluation": {
-      "type": ["object", "null"],
+      "type": [
+        "object",
+        "null"
+      ],
       "description": "Policy evaluation result (null if no files analyzed)",
       "properties": {
-        "blockers": { "type": "array", "description": "Blocking issues" },
-        "warnings": { "type": "array", "description": "Warning issues" },
-        "infos": { "type": "array", "description": "Info items" },
-        "exitCode": { "type": "integer", "enum": [0, 1] }
+        "blockers": {
+          "type": "array",
+          "description": "Blocking issues"
+        },
+        "warnings": {
+          "type": "array",
+          "description": "Warning issues"
+        },
+        "infos": {
+          "type": "array",
+          "description": "Info items"
+        },
+        "exitCode": {
+          "type": "integer",
+          "enum": [
+            0,
+            1
+          ]
+        }
       }
     },
     "warnings": {
@@ -171,17 +337,84 @@
       "description": "Config and analysis warnings",
       "items": {
         "type": "object",
-        "required": ["code", "message"],
+        "required": [
+          "code",
+          "message"
+        ],
         "properties": {
-          "code": { "type": "string", "description": "Warning code" },
-          "message": { "type": "string", "description": "Warning message" },
-          "path": { "type": "string", "description": "Related file path (optional)" }
+          "code": {
+            "type": "string",
+            "description": "Warning code"
+          },
+          "message": {
+            "type": "string",
+            "description": "Warning message"
+          },
+          "path": {
+            "type": "string",
+            "description": "Related file path (optional)"
+          }
         }
       }
     },
     "config": {
       "type": "object",
       "description": "Resolved config used for analysis"
+    },
+    "failReasons": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Why the run failed, in the order determined. Empty on PASS."
+    },
+    "health": {
+      "type": "object",
+      "description": "Whether the analysis was complete. See docs/ANALYSIS_HEALTH.md.",
+      "required": [
+        "status",
+        "filesAttempted",
+        "filesAnalyzed",
+        "filesSkipped",
+        "filesFailed",
+        "warningsCount"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "healthy",
+            "degraded",
+            "partial"
+          ]
+        },
+        "filesAttempted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "filesAnalyzed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "filesSkipped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "filesFailed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "warningsCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "importResolutionRate": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Fraction of relative imports that resolved. Omitted if none attempted."
+        }
+      }
     }
   }
 }

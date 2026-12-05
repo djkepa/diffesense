@@ -108,7 +108,7 @@ export class SSRDetector extends BaseDetector {
    */
   private detectBrowserAPIsInServer(): Signal[] {
     const signals: Signal[] = [];
-    const { lines, filePath, content } = this.ctx;
+    const { lines, content } = this.ctx;
 
     if (/"use client"|'use client'/.test(content)) {
       return signals;
@@ -195,7 +195,7 @@ export class SSRDetector extends BaseDetector {
    */
   private detectHydrationIssues(): Signal[] {
     const signals: Signal[] = [];
-    const { lines, content } = this.ctx;
+    const { lines } = this.ctx;
 
     for (let i = 0; i < lines.length; i++) {
       const lineNum = i + 1;
@@ -400,7 +400,7 @@ export class SSRDetector extends BaseDetector {
 
   private detectNextJSPatterns(): Signal[] {
     const signals: Signal[] = [];
-    const { lines, filePath, content } = this.ctx;
+    const { lines } = this.ctx;
 
     for (let i = 0; i < lines.length; i++) {
       const lineNum = i + 1;
@@ -670,7 +670,6 @@ export class SSRDetector extends BaseDetector {
     }
 
     let inFrontmatter = false;
-    let frontmatterLine = 0;
 
     for (let i = 0; i < lines.length; i++) {
       const lineNum = i + 1;
@@ -681,7 +680,6 @@ export class SSRDetector extends BaseDetector {
       if (/^---\s*$/.test(line.trim())) {
         if (!inFrontmatter) {
           inFrontmatter = true;
-          frontmatterLine = lineNum;
         } else {
           inFrontmatter = false;
         }

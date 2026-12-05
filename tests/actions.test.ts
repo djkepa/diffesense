@@ -4,7 +4,6 @@ import {
   generateDefaultActions,
   formatAction,
   formatActionsMarkdown,
-  DEFAULT_ACTION_MAPPINGS,
   ActionMapping,
   ConcreteAction,
 } from '../src/core/actions';

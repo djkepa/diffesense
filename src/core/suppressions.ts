@@ -220,7 +220,7 @@ export function loadSuppressionsFile(filePath: string): SuppressionsFile | null 
     }
 
     return result.data;
-  } catch (error) {
+  } catch {
     console.warn(`Warning: Could not read suppressions file at ${filePath}`);
     return null;
   }
@@ -432,7 +432,7 @@ export function addSuppression(
     };
   }
 
-  let data = loadSuppressionsFile(filePath) || createEmptySuppressionsFile();
+  const data = loadSuppressionsFile(filePath) || createEmptySuppressionsFile();
 
   // Use canonical key for duplicate detection
   const newKey = getSuppressionKey(options.signalId, options.fileGlob);

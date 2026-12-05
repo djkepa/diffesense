@@ -1,7 +1,7 @@
 import { AnalysisResult } from '../../core/analyze';
 import { sortFilesBySeverity } from '../../core/severity';
 import { VERSION } from '../../version';
-import { formatReasonDefault, formatReasonDetailed, parseRiskReason } from '../signalDescriptions';
+import { formatReasonDefault, formatReasonDetailed } from '../signalDescriptions';
 
 const MARKER = '<!-- diffesense-report -->';
 
@@ -26,6 +26,11 @@ export function formatMarkdownOutput(
   lines.push(
     `> ${exitIcon} ${statusStyle}${exitLabel}${statusStyle} — ${getStatusMessage(result)}`,
   );
+  // A PR comment that says FAIL without saying why sends the reader to the logs.
+  for (const reason of result.failReasons ?? []) {
+    lines.push(`> `);
+    lines.push(`> ✖ ${reason}`);
+  }
   lines.push('');
 
   lines.push('### 📊 Summary');

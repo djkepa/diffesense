@@ -51,7 +51,8 @@ npm run test:watch
 ## Code Style
 
 - TypeScript strict mode
-- ESLint + Prettier (coming soon)
+- ESLint with `typescript-eslint` (run `npm run lint`)
+- Prettier for formatting (run `npm run format:check`)
 - Meaningful variable names
 - JSDoc for public APIs only
 

@@ -1456,14 +1456,14 @@ export const signalDescriptions: Record<string, SignalDescription> = {
   'react-derived-state': {
     title: 'Derived state from props',
     summary: 'useState initialized from props',
-    impact: 'State won\'t update when props change',
+    impact: "State won't update when props change",
     recommendation: 'Compute from props or use useEffect',
     category: 'behavioral',
   },
   'react-state-mutation': {
     title: 'Direct state mutation',
     summary: 'Mutating state array/object directly',
-    impact: 'React won\'t detect change',
+    impact: "React won't detect change",
     recommendation: 'Use spread operator or immer',
     category: 'behavioral',
   },
@@ -1556,7 +1556,7 @@ export const signalDescriptions: Record<string, SignalDescription> = {
   'vue-props-destructure': {
     title: 'Props destructure without toRefs',
     summary: 'Destructuring props loses reactivity',
-    impact: 'Component won\'t update on prop change',
+    impact: "Component won't update on prop change",
     recommendation: 'Use toRefs(props) first',
     category: 'behavioral',
   },
@@ -1654,7 +1654,7 @@ export const signalDescriptions: Record<string, SignalDescription> = {
   'vue-store-direct-mutation': {
     title: 'Direct store mutation',
     summary: 'Mutating store.state directly',
-    impact: 'Vuex devtools won\'t track',
+    impact: "Vuex devtools won't track",
     recommendation: 'Use commit() or $patch()',
     category: 'behavioral',
   },

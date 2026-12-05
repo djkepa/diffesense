@@ -5,6 +5,140 @@ All notable changes to DiffeSense will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0]
+
+Reliability release. Detection was largely working; the parts that turn
+detection into a usable product were not. Six of the fixes below are cases
+where a documented feature did nothing at all.
+
+### Fixed
+
+**Machine-readable output was unusable in CI**
+- `--format json` and `--format markdown` no longer write human-readable lines
+  to stdout. `Auto-detected scope: …`, `Using cached result …` and
+  `Using policy pack …` now go to stderr. Previously any run without an
+  explicit `--scope`, and every cache hit, produced unparseable JSON and put a
+  stray line at the top of PR comments.
+- `--quiet` no longer suppresses the machine payload. Combined with the above,
+  there had been **no** flag combination that reliably produced valid JSON.
+- Output is no longer truncated at the 64 KB pipe buffer. `process.exit()` ran
+  before an async pipe write drained, so `dsense --format json | jq` silently
+  lost everything past 64 KB on any non-trivial repository. Redirecting to a
+  file happened to work, which is why it went unnoticed.
+- `--determinism-check --format json` now emits one JSON document instead of
+  two concatenated objects.
+- A run with nothing to analyze now returns a valid payload instead of a
+  human sentence.
+- `files` in JSON output now contains every analyzed file. It was truncated to
+  `topN` (5), hiding files from CI consumers while `summary.analyzedCount`
+  still counted them. `summary.topN` reports the console noise budget instead.
+
+**Blast radius reported 0 for almost every pull request**
+- The dependency graph was built from the changed files only, so any importer
+  outside the diff was invisible. It now spans the whole project (~40 ms per
+  100 files; `--no-blast-radius` skips it). A file with 8 importers reported 0
+  before this fix and reports 8 now.
+- Graph keys are forward-slashed, so lookups match on Windows.
+
+**Nothing acted on detected security defects**
+- A file containing `eval(req.query.cb)`, a shell command built from request
+  data and an XSS sink scored 7.6 raw / 5.6 gated — below the fail threshold of
+  **every** policy pack. DiffeSense printed `HIGH 7.6/10` next to
+  `PASS — No blocking issues found` and exited 0.
+- High-confidence categorical security signals now block the merge regardless
+  of score. See
+  [Categorical Security Blockers](docs/PUBLIC_CONTRACT.md#categorical-security-blockers).
+
+**Config settings were parsed, validated, then discarded**
+- `mergeConfigs()` handled an allowlist of top-level keys and silently dropped
+  the rest. `failOn`, `policyPack`, `detector` and `$schema` were all missing,
+  so `failOn.minHighestRisk` in `.diffesense.yml` had no effect — despite being
+  written into every config `dsense init` generates.
+- `applyPolicyPack()` was called without the user config, so even a
+  carried-through `failOn` would not have been read.
+- `policyPack` declared in a config file is now honoured (CLI flag still wins).
+
+**`failOn.severityCounts` was never enforced**
+- `shouldFailAnalysis()` was dead code, so the enterprise pack's advertised
+  "1 CRITICAL or 2+ HIGH" gate did nothing. Replaced with
+  `evaluateSeverityCountPolicy()`, evaluated from gated scores to preserve the
+  gated-score invariant, and wired into the fail decision.
+
+**Cache returned stale results after a policy change**
+- The cache key was built from CLI flags only. Editing `.diffesense.yml` to
+  tighten policy and re-running returned the PASS cached under the old policy.
+  The key now covers the config file's contents and the resolved fail policy.
+
+**`dsense ci github` / `ci gitlab` generated broken workflows**
+- The generated `jq` invocation was missing its closing quote and paren
+  (`jq -r '.summary.exitCode`), a shell syntax error, and read a field that
+  does not exist. Now `jq -r '.exitCode' report.json`.
+
+**Detector bugs**
+- `fetch(url).catch(handleError)` was reported as an unhandled promise:
+  `hasCatch` was computed and then left out of the condition.
+- Security patterns are matched against source with string literals and
+  comments blanked out. DiffeSense used to flag its own
+  `src/output/signalDescriptions.ts` for "Dynamic code execution" because it
+  contains the literal `'eval() or new Function() executes arbitrary code'` —
+  and once these signals could block, that false positive failed the build.
+- Removed dead computations in the Electron, React Native and SSR detectors.
+
+### Added
+- Structured analysis warnings for recoverable analysis failures.
+- Analysis health metadata with `healthy`, `degraded`, and `partial` states.
+- `--verbose` diagnostics for warnings, health, file stats, and import
+  resolution.
+- `AnalysisResult.failReasons` — why a run failed, surfaced in the console
+  banner, the Markdown PR comment, and JSON. A FAIL nobody can explain is a
+  FAIL they disable.
+- `AnalyzedFileResult.blockingSignalTypes` — the signal ids that cleared the
+  confidence gate, also exposed in JSON.
+- `failOn.categoricalBlockers` config key, and a `blockingSignalTypes` rule
+  condition for confidence-aware rules.
+- `tsconfig.test.json`; `npm run typecheck` now typechecks tests. Tests were
+  never compiled, so several type-level contract tests had silently stopped
+  enforcing anything.
+
+### Changed
+- Console output prints relative paths instead of absolute ones, matching the
+  JSON and Markdown formatters and the documentation — and no longer leaking
+  the developer's directory layout into CI logs.
+- Console output shows the gated score next to the raw score when they diverge
+  (`HIGH 7.6/10 (gated 5.6 for PASS/FAIL)`), so a `HIGH` beside a `PASS` is
+  comprehensible.
+- Docs corrected: `PUBLIC_CONTRACT.md` said MIT (it has been Apache-2.0 since
+  1.5.1), advertised Top 3 (5 since 1.6.0), and linked a disabled Discussions
+  page and a non-existent security address. `POLICY_PACKS.md` listed Top N as
+  15/10/12. `ARCHITECTURE.md` was missing the cache, suppressions, confidence
+  gate and five detectors, and claimed graph caching, streaming and
+  parallelism that do not exist.
+- `LIMITATIONS.md` documents the two gaps that matter most: keyword-based
+  auth/payment detection is **not wired in**, and blast radius does not feed
+  the score.
+
+### Upgrade notes
+- `--format json` consumers will now see **all** analyzed files in `files`
+  rather than the first 5. Slice to `summary.topN` to restore the old shape.
+- Runs that previously passed may now fail if the diff contains a
+  high-confidence `eval()`, shell injection, SQL injection or install script.
+  Set `failOn.categoricalBlockers: []` to opt out.
+- `failOn` in a config file now takes effect. If you wrote one expecting it to
+  work and it silently did not, it will start applying.
+
+### Tests
+- 503 passing tests, up from 438. New suites cover the machine-output
+  contract (as a subprocess, since the bug was in stdout/stderr use), blast
+  radius, categorical blockers, literal stripping, and cache invalidation.
+- The `auth-critical` golden scenario asserted `riskScore >= 0` — true for
+  every possible input — and computed a `hasRelevantSignals` flag it never
+  asserted. Replaced with real assertions plus a new scenario that verifies a
+  genuinely dangerous auth change blocks on all three packs.
+- 0 ESLint problems (was 62 warnings, several of which pointed at real dead
+  logic).
+
+---
+
 ## [1.6.0] - Trust-First Release
 
 ### Added

@@ -43,10 +43,11 @@ export function parseGitDiff(options: DiffParseOptions): ChangedFileDetail[] {
     case 'worktree':
       args = ['diff', '-U' + contextLines, '--no-color'];
       break;
-    case 'commit':
+    case 'commit': {
       const commitRef = options.commit || 'HEAD';
       args = ['diff', `${commitRef}^..${commitRef}`, '-U' + contextLines, '--no-color'];
       break;
+    }
     case 'range':
       if (!options.range) {
         throw new Error('Range scope requires --range option');
@@ -120,7 +121,6 @@ function parseFileChunk(chunk: string): ChangedFileDetail | null {
 
   const hunkPattern = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
-  let currentLine = 0;
   let inHunk = false;
   let hunkNewStart = 0;
   let hunkNewLine = 0;

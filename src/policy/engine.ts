@@ -30,6 +30,15 @@ export interface RuleCondition {
   pathExcludes?: string[];
   signalTypes?: string[];
   signalClasses?: Array<'critical' | 'behavioral' | 'maintainability'>;
+  /**
+   * Match only signals that survived the confidence gate as high-impact
+   * (high confidence + critical/behavioral class).
+   *
+   * Use this instead of `signalTypes` for rules that must not fire on
+   * low-confidence guesses — e.g. `sec-command-injection` is high confidence
+   * only when the detector actually saw interpolated user input.
+   */
+  blockingSignalTypes?: string[];
 }
 
 export interface RuleAction {
@@ -67,6 +76,8 @@ export interface AnalyzedFile {
   evidence: Evidence[];
   riskReasons: string[];
   signalTypes?: string[];
+  /** IDs of signals the confidence gate classified as high-impact. */
+  blockingSignalTypes?: string[];
   signals?: Signal[];
   riskBreakdown?: RiskScoreBreakdown;
   changedLines?: number;
@@ -167,6 +178,14 @@ function matchesConditions(
 
   if (when.signalTypes && when.signalTypes.length > 0 && file.signalTypes) {
     const hasMatch = when.signalTypes.some((st) => file.signalTypes?.includes(st));
+    if (!hasMatch) return false;
+  }
+
+  if (when.blockingSignalTypes && when.blockingSignalTypes.length > 0) {
+    // Absent or empty means nothing cleared the gate — the rule cannot match.
+    const blocking = file.blockingSignalTypes;
+    if (!blocking || blocking.length === 0) return false;
+    const hasMatch = when.blockingSignalTypes.some((st) => blocking.includes(st));
     if (!hasMatch) return false;
   }
 

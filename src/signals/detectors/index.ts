@@ -11,7 +11,7 @@
  * All detectors produce signals in canonical format (Operating Document Section 5.1)
  */
 
-import { Signal, ChangedRange } from '../types';
+import { Signal } from '../types';
 import { BaseDetector, DetectorOptions } from './base';
 import { ReactDetector } from './react';
 import { NodeDetector } from './node';

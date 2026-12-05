@@ -498,7 +498,7 @@ export class AngularDetector extends BaseDetector {
    */
   private detectModulePatterns(): Signal[] {
     const signals: Signal[] = [];
-    const { lines, filePath, content } = this.ctx;
+    const { lines, filePath } = this.ctx;
 
     if (!filePath.includes('.module.')) {
       return signals;

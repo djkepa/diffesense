@@ -54,8 +54,8 @@ export function loadConfigFile(filePath: string): ValidationResult {
       error instanceof SyntaxError
         ? `JSON parse error: ${error.message}`
         : error instanceof yaml.YAMLException
-        ? `YAML parse error: ${error.message}`
-        : `Failed to load config: ${error}`;
+          ? `YAML parse error: ${error.message}`
+          : `Failed to load config: ${error}`;
 
     return {
       valid: false,
@@ -133,6 +133,19 @@ export function resolveConfig(options: {
   return { config, source, warnings };
 }
 
+/**
+ * The object form of the `ignore` config field.
+ *
+ * `ignore` accepts either a bare pattern array or this object, so the two
+ * forms have to be narrowed at each use. Naming the shape here avoids the
+ * `as any` casts that used to stand in for it.
+ */
+interface IgnoreObject {
+  patterns?: string[];
+  includeTests?: boolean;
+  includeConfig?: boolean;
+}
+
 function mergeConfigs(
   base: DiffeSenseConfig,
   override: Partial<DiffeSenseConfig>,
@@ -143,6 +156,30 @@ function mergeConfigs(
   if (override.profile !== undefined) merged.profile = override.profile;
   if (override.topN !== undefined) merged.topN = override.topN;
   if (override.contextLines !== undefined) merged.contextLines = override.contextLines;
+
+  // These four used to be missing from the merge, so a valid, schema-accepted
+  // setting was parsed, validated, and then silently discarded:
+  //
+  // - policyPack: `dsense init` writes it into every generated config
+  // - failOn:     documented in that config's own comments
+  // - detector:   documented and generated too
+  //
+  // See mergeConfigs' scalar/object coverage test in tests/config.test.ts,
+  // which fails if a new top-level schema key is added without handling here.
+  if (override.policyPack !== undefined) merged.policyPack = override.policyPack;
+  if (override.detector !== undefined) merged.detector = override.detector;
+  if (override.$schema !== undefined) merged.$schema = override.$schema;
+
+  if (override.failOn) {
+    merged.failOn = {
+      ...merged.failOn,
+      ...override.failOn,
+      severityCounts: {
+        ...merged.failOn?.severityCounts,
+        ...override.failOn.severityCounts,
+      },
+    };
+  }
 
   if (override.scope) {
     merged.scope = { ...merged.scope, ...override.scope };
@@ -203,17 +240,13 @@ function mergeConfigs(
     if (Array.isArray(override.ignore)) {
       const existingPatterns = Array.isArray(merged.ignore)
         ? merged.ignore
-        : (merged.ignore as { patterns?: string[] })?.patterns || [];
-      (merged as any).ignore = [...existingPatterns, ...override.ignore];
+        : (merged.ignore as IgnoreObject)?.patterns || [];
+      merged.ignore = [...existingPatterns, ...override.ignore];
     } else {
-      const existingIgnore = Array.isArray(merged.ignore)
+      const existingIgnore: IgnoreObject = Array.isArray(merged.ignore)
         ? { patterns: merged.ignore }
-        : (merged.ignore as {
-            patterns?: string[];
-            includeTests?: boolean;
-            includeConfig?: boolean;
-          }) || {};
-      (merged as any).ignore = {
+        : (merged.ignore as IgnoreObject) || {};
+      merged.ignore = {
         ...existingIgnore,
         ...override.ignore,
         patterns: [
@@ -268,7 +301,7 @@ export function printConfigSummary(config: DiffeSenseConfig, source: string): st
 
   const ignorePatterns = Array.isArray(config.ignore)
     ? config.ignore
-    : (config.ignore as any)?.patterns || [];
+    : (config.ignore as IgnoreObject)?.patterns || [];
   if (ignorePatterns.length > 0) {
     lines.push(`Ignore patterns: ${ignorePatterns.length}`);
   }

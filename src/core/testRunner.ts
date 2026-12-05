@@ -236,7 +236,7 @@ export function generateModuleTestCommand(dirPath: string, config: TestRunnerCon
   const dirName = path.basename(dirPath);
 
   let command: string;
-  let testPattern = `${dirPath}/**/*.{test,spec}.{ts,tsx,js,jsx}`;
+  const testPattern = `${dirPath}/**/*.{test,spec}.{ts,tsx,js,jsx}`;
 
   switch (config.testFramework) {
     case 'jest':

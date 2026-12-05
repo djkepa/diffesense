@@ -6,10 +6,12 @@
  * This is the stable programmatic API for library usage.
  */
 
-import * as path from 'path';
 import { getChangedFiles, getCurrentBranch, isGitRepo, DiffScope, parseGitDiff } from '../git/diff';
-import { analyzeProject, ChangedFileDetail } from '../analyzers';
+import { analyzeProject, findProjectFiles, ChangedFileDetail } from '../analyzers';
 import { buildDependencyGraph, calculateBlastRadiusFromGraph } from '../analyzers/blastRadius';
+import { resolveCategoricalBlockers, CRITICAL_SIGNAL_RULE_ID } from '../policy/criticalSignals';
+import { evaluateSeverityCountPolicy } from '../policy/packs/loader';
+import type { SeverityCounts } from '../policy/packs';
 import { evaluateRules, EvaluationResult } from '../policy/engine';
 import { getProfileRules } from '../policy/loader';
 import { resolveConfig, DiffeSenseConfig } from '../config';
@@ -50,6 +52,21 @@ export interface AnalyzeOptions {
   classBasedScoring?: boolean;
   /** Analyze all files (not just changed) */
   analyzeAll?: boolean;
+  /**
+   * Signal IDs that block merge on their own when detected with high
+   * confidence, regardless of the risk score.
+   *
+   * Defaults to the Tier 1 list (arbitrary code execution and injection).
+   * A config `failOn.categoricalBlockers` takes precedence; pass `[]` to
+   * disable escalation entirely.
+   */
+  categoricalBlockers?: readonly string[];
+  /**
+   * Aggregate severity-count fail policy, e.g. `{ HIGH: 2 }` to fail when two
+   * files reach HIGH. Counts are taken from gated scores.
+   * A config `failOn.severityCounts` is used when this is omitted.
+   */
+  severityCounts?: SeverityCounts;
 }
 
 export interface AnalyzedFileResult {
@@ -66,6 +83,14 @@ export interface AnalyzedFileResult {
   }>;
   riskReasons: string[];
   signalTypes: string[];
+  /**
+   * IDs of signals that cleared the confidence gate as high-impact
+   * (high confidence + critical/behavioral class).
+   *
+   * This is the subset that is allowed to influence PASS/FAIL, and what
+   * categorical security escalation matches against.
+   */
+  blockingSignalTypes: string[];
   gateStats?: {
     blocking: number;
     advisory: number;
@@ -79,10 +104,59 @@ export interface IgnoredFile {
   reason: string;
 }
 
+/**
+ * Phase where a warning was raised during analysis.
+ * Used by --verbose output to group warnings.
+ */
+export type AnalysisPhase =
+  | 'git'
+  | 'diff'
+  | 'file-analysis'
+  | 'dependency-graph'
+  | 'import-resolution'
+  | 'detector'
+  | 'config'
+  | 'output';
+
+/**
+ * Structured warning emitted by the analysis pipeline.
+ *
+ * Backward-compatible: pre-Phase 2 warnings only have `code` and `message`.
+ * Phase 2 warnings additionally carry `phase`, `severity`, `recoverable`, and `cause`.
+ */
 export interface AnalysisWarning {
   code: string;
   message: string;
+  /** File path the warning relates to, if any. */
   path?: string;
+  /** Pipeline phase that emitted the warning. */
+  phase?: AnalysisPhase;
+  /** Warning severity. `error` does not abort analysis, but indicates degraded results. */
+  severity?: 'info' | 'warning' | 'error';
+  /** Whether analysis continued past the issue (default: true). */
+  recoverable?: boolean;
+  /** Underlying error/exception message, if any. */
+  cause?: string;
+}
+
+/**
+ * Overall health of the analysis run.
+ *
+ * - `healthy`: all attempted files analyzed, no error-level warnings
+ * - `degraded`: a few files failed or non-fatal errors occurred, but most files analyzed
+ * - `partial`: significant share of files failed; results may be incomplete
+ */
+export type AnalysisHealthStatus = 'healthy' | 'degraded' | 'partial';
+
+export interface AnalysisHealth {
+  filesAttempted: number;
+  filesAnalyzed: number;
+  filesSkipped: number;
+  filesFailed: number;
+  warningsCount: number;
+  /** Fraction of relative imports that resolved to a real file (0..1). Omitted if no imports. */
+  importResolutionRate?: number;
+  status: AnalysisHealthStatus;
 }
 
 export interface AnalysisMeta {
@@ -104,6 +178,11 @@ export interface AnalysisResult {
   error?: string;
   /** Exit code (0 = pass, 1 = fail/blockers, 2 = error) */
   exitCode: 0 | 1 | 2;
+  /**
+   * Human-readable reasons the run failed, in the order they were determined.
+   * Empty on PASS. Makes a FAIL explainable without re-deriving the policy.
+   */
+  failReasons: string[];
   /** Analysis metadata */
   meta: AnalysisMeta;
   /** Summary statistics */
@@ -124,6 +203,8 @@ export interface AnalysisResult {
   evaluation: EvaluationResult | null;
   /** Config and analysis warnings (not errors) */
   warnings: AnalysisWarning[];
+  /** Analysis health summary (Phase 2). */
+  health: AnalysisHealth;
   /** Resolved config used for analysis */
   config: DiffeSenseConfig;
 }
@@ -180,7 +261,13 @@ export async function analyze(options: AnalyzeOptions = {}): Promise<AnalysisRes
   meta.configSource = configSource;
 
   for (const warn of configWarnings) {
-    warnings.push({ code: 'CONFIG_WARNING', message: warn });
+    warnings.push({
+      code: 'CONFIG_WARNING',
+      message: warn,
+      phase: 'config',
+      severity: 'info',
+      recoverable: true,
+    });
   }
 
   let scope: DiffScope = (options.scope || config.scope?.default || 'branch') as DiffScope;
@@ -297,16 +384,41 @@ export async function analyze(options: AnalyzeOptions = {}): Promise<AnalysisRes
     includeConfig: options.includeConfig || false,
   });
 
+  for (const w of analysis.warnings) warnings.push(w);
+
   meta.isDiffAnalysis = analysis.isDiffAnalysis;
 
   if (analysis.analyzedFiles.length === 0) {
-    return createEmptyResult(meta, warnings, ignoredFiles, config, allChangedPaths.length);
+    return createEmptyResult(
+      meta,
+      warnings,
+      ignoredFiles,
+      config,
+      allChangedPaths.length,
+      analysis.stats,
+    );
   }
 
   let dependencyGraph = null;
   if (!skipBlastRadius) {
-    const allFilePaths = analysis.analyzedFiles.map((f) => f.path);
-    dependencyGraph = buildDependencyGraph(cwd, allFilePaths);
+    // The graph must span the whole project, not just the changed files.
+    // Blast radius answers "who imports this file", and in a typical pull
+    // request the importers are outside the diff — building the graph from
+    // the diff alone reported 0 dependents for almost every real change.
+    const graphFiles = findProjectFiles(
+      cwd,
+      { excludePatterns: config.patterns?.exclude },
+      warnings,
+    );
+
+    // Guarantee the changed files themselves are graph nodes even if the
+    // walker skipped them (deleted in diff, excluded by user patterns).
+    const graphFileSet = new Set(graphFiles.map((f) => f.replace(/\\/g, '/')));
+    for (const file of analysis.analyzedFiles) {
+      graphFileSet.add(file.path.replace(/\\/g, '/'));
+    }
+
+    dependencyGraph = buildDependencyGraph(cwd, [...graphFileSet], warnings);
   }
 
   const files: AnalyzedFileResult[] = [];
@@ -333,11 +445,40 @@ export async function analyze(options: AnalyzeOptions = {}): Promise<AnalysisRes
       })),
       riskReasons: file.riskReasons,
       signalTypes: file.signalTypes,
+      blockingSignalTypes: [...new Set(file.gatedSignals.blocking.map((s) => s.id))],
       gateStats: file.gateStats,
     });
   }
 
   const rules = getProfileRules(profile, config.rules);
+
+  // Categorical security escalation.
+  //
+  // Prepended so it is evaluated before the score-based rules: a
+  // high-confidence RCE/injection signal blocks regardless of whether the file
+  // accumulated enough points to cross the numeric fail threshold.
+  const categoricalBlockers = resolveCategoricalBlockers(
+    options.categoricalBlockers,
+    config.failOn?.categoricalBlockers,
+  );
+
+  if (categoricalBlockers.length > 0) {
+    rules.unshift({
+      id: CRITICAL_SIGNAL_RULE_ID,
+      description: 'High-confidence critical security signal blocks merge',
+      when: { blockingSignalTypes: categoricalBlockers },
+      then: {
+        severity: 'blocker',
+        actions: [
+          {
+            type: 'review',
+            text: 'Security review required - high-confidence critical signal detected',
+            reviewers: ['@security-team'],
+          },
+        ],
+      },
+    });
+  }
 
   if (options.threshold !== undefined) {
     rules.unshift({
@@ -361,11 +502,35 @@ export async function analyze(options: AnalyzeOptions = {}): Promise<AnalysisRes
     useGatedScoring: true,
   });
 
+  // Aggregate severity-count policy — the one fail condition that cannot be a
+  // per-file rule ("2+ HIGH files fail even though neither crosses 7.5").
+  // Counts come from gated scores to preserve system invariant 1.
+  const gatedSeverityCounts = { CRITICAL: 0, HIGH: 0, MED: 0, LOW: 0 };
+  for (const file of files) {
+    gatedSeverityCounts[getRiskSeverity(file.gatedRiskScore)]++;
+  }
+
+  const severityCounts = options.severityCounts ?? config.failOn?.severityCounts;
+  const aggregatePolicy = severityCounts
+    ? evaluateSeverityCountPolicy(severityCounts, gatedSeverityCounts)
+    : { shouldFail: false, reasons: [] };
+
+  const failReasons: string[] = [];
+  for (const blocker of evaluation.blockers) {
+    failReasons.push(`${blocker.file.path}: ${blocker.ruleId}`);
+  }
+  failReasons.push(...aggregatePolicy.reasons);
+
+  const exitCode: 0 | 1 = evaluation.exitCode === 1 || aggregatePolicy.shouldFail ? 1 : 0;
+
   const highestRisk = files.reduce((max, f) => Math.max(max, f.riskScore), 0);
+
+  const health = computeHealth(warnings, analysis.stats, dependencyGraph);
 
   return {
     success: true,
-    exitCode: evaluation.exitCode,
+    exitCode,
+    failReasons,
     meta,
     summary: {
       changedCount: analyzeAll ? analysis.analyzedFiles.length : allChangedPaths.length,
@@ -380,6 +545,7 @@ export async function analyze(options: AnalyzeOptions = {}): Promise<AnalysisRes
     ignoredFiles,
     evaluation,
     warnings,
+    health,
     config,
   };
 }
@@ -393,6 +559,7 @@ function createErrorResult(
     success: false,
     error,
     exitCode: 2,
+    failReasons: [error],
     meta,
     summary: {
       changedCount: 0,
@@ -407,6 +574,7 @@ function createErrorResult(
     ignoredFiles: [],
     evaluation: null,
     warnings,
+    health: emptyHealth(warnings),
     config: {} as DiffeSenseConfig,
   };
 }
@@ -417,10 +585,17 @@ function createEmptyResult(
   ignoredFiles: IgnoredFile[],
   config: DiffeSenseConfig,
   changedCount: number,
+  stats?: {
+    filesAttempted: number;
+    filesAnalyzed: number;
+    filesSkipped: number;
+    filesFailed: number;
+  },
 ): AnalysisResult {
   return {
     success: true,
     exitCode: 0,
+    failReasons: [],
     meta,
     summary: {
       changedCount,
@@ -435,6 +610,71 @@ function createEmptyResult(
     ignoredFiles,
     evaluation: null,
     warnings,
+    health: stats ? computeHealth(warnings, stats, null) : emptyHealth(warnings),
     config,
+  };
+}
+
+function emptyHealth(warnings: AnalysisWarning[]): AnalysisHealth {
+  return {
+    filesAttempted: 0,
+    filesAnalyzed: 0,
+    filesSkipped: 0,
+    filesFailed: 0,
+    warningsCount: warnings.length,
+    status: warnings.some((w) => w.severity === 'error') ? 'degraded' : 'healthy',
+  };
+}
+
+/**
+ * Compute analysis health from collected stats and warnings.
+ *
+ * Rules (deterministic, intentionally simple):
+ * - If no files attempted: `healthy` (no work to fail at).
+ * - If failureRate (filesFailed / filesAttempted) >= 0.25: `partial`.
+ * - Else if any failures OR any `error`-severity warnings: `degraded`.
+ * - Else: `healthy`.
+ *
+ * `filesSkipped` (file does not exist on disk, e.g. deleted in diff) is expected
+ * and does not degrade health on its own.
+ */
+function computeHealth(
+  warnings: AnalysisWarning[],
+  stats: {
+    filesAttempted: number;
+    filesAnalyzed: number;
+    filesSkipped: number;
+    filesFailed: number;
+  },
+  graph: { importsAttempted?: number; importsResolved?: number } | null,
+): AnalysisHealth {
+  let importResolutionRate: number | undefined;
+  if (graph && graph.importsAttempted && graph.importsAttempted > 0) {
+    importResolutionRate = (graph.importsResolved ?? 0) / graph.importsAttempted;
+  }
+
+  const hasErrorWarning = warnings.some((w) => w.severity === 'error');
+  let status: AnalysisHealthStatus;
+  if (stats.filesAttempted === 0) {
+    status = hasErrorWarning ? 'degraded' : 'healthy';
+  } else {
+    const failureRate = stats.filesFailed / stats.filesAttempted;
+    if (failureRate >= 0.25) {
+      status = 'partial';
+    } else if (stats.filesFailed > 0 || hasErrorWarning) {
+      status = 'degraded';
+    } else {
+      status = 'healthy';
+    }
+  }
+
+  return {
+    filesAttempted: stats.filesAttempted,
+    filesAnalyzed: stats.filesAnalyzed,
+    filesSkipped: stats.filesSkipped,
+    filesFailed: stats.filesFailed,
+    warningsCount: warnings.length,
+    importResolutionRate,
+    status,
   };
 }

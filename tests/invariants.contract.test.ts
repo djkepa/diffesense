@@ -12,7 +12,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { execSync } from 'child_process';
-import { analyze, AnalysisResult } from '../src/core/analyze';
+import { analyze } from '../src/core/analyze';
 import { evaluateRules } from '../src/policy/engine';
 import { formatJsonOutput } from '../src/output/formatters/dsJson';
 import { addSuppression, removeSuppression, getSuppressionsHash } from '../src/core/suppressions';

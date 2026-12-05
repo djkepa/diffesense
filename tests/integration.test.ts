@@ -102,6 +102,7 @@ describe('AnalysisResult Contract', () => {
     const requiredFields = [
       'success',
       'exitCode',
+      'failReasons',
       'meta',
       'summary',
       'files',
@@ -109,24 +110,31 @@ describe('AnalysisResult Contract', () => {
       'evaluation',
       'warnings',
       'config',
-    ];
+    ] as const;
 
     type AnalysisResultKeys = keyof import('../src/core/analyze').AnalysisResult;
 
-    const _typeCheck: Record<AnalysisResultKeys, true> = {
+    const typeCheck: Record<AnalysisResultKeys, true> = {
       success: true,
       error: true,
       exitCode: true,
+      failReasons: true,
       meta: true,
       summary: true,
       files: true,
       ignoredFiles: true,
       evaluation: true,
       warnings: true,
+      health: true,
       config: true,
     };
 
-    expect(_typeCheck).toBeDefined();
+    // Assert at runtime as well: this file is now typechecked (see
+    // tsconfig.test.json), but a compile-time-only contract is easy to
+    // silently disable again.
+    for (const field of requiredFields) {
+      expect(typeCheck, `AnalysisResult must declare ${field}`).toHaveProperty(field);
+    }
   });
 
   it('should have required summary fields', () => {
@@ -221,6 +229,10 @@ describe('AnalysisWarning Contract', () => {
       code: true,
       message: true,
       path: true,
+      phase: true,
+      severity: true,
+      recoverable: true,
+      cause: true,
     };
 
     expect(_typeCheck).toBeDefined();

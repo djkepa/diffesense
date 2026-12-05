@@ -59,14 +59,26 @@ describe('Determinism Check', () => {
         diffContent: 'diff A',
         configJson: '{}',
         profile: 'minimal',
-        options: { scope: 'branch', base: 'main', topN: 3, includeTests: false, includeConfig: false },
+        options: {
+          scope: 'branch',
+          base: 'main',
+          topN: 3,
+          includeTests: false,
+          includeConfig: false,
+        },
       };
 
       const input2: DeterminismInput = {
         diffContent: 'diff B',
         configJson: '{}',
         profile: 'minimal',
-        options: { scope: 'branch', base: 'main', topN: 3, includeTests: false, includeConfig: false },
+        options: {
+          scope: 'branch',
+          base: 'main',
+          topN: 3,
+          includeTests: false,
+          includeConfig: false,
+        },
       };
 
       expect(computeInputHash(input1)).not.toBe(computeInputHash(input2));
@@ -77,14 +89,26 @@ describe('Determinism Check', () => {
         diffContent: 'diff',
         configJson: '{"profile": "minimal"}',
         profile: 'minimal',
-        options: { scope: 'branch', base: 'main', topN: 3, includeTests: false, includeConfig: false },
+        options: {
+          scope: 'branch',
+          base: 'main',
+          topN: 3,
+          includeTests: false,
+          includeConfig: false,
+        },
       };
 
       const input2: DeterminismInput = {
         diffContent: 'diff',
         configJson: '{"profile": "strict"}',
         profile: 'strict',
-        options: { scope: 'branch', base: 'main', topN: 3, includeTests: false, includeConfig: false },
+        options: {
+          scope: 'branch',
+          base: 'main',
+          topN: 3,
+          includeTests: false,
+          includeConfig: false,
+        },
       };
 
       expect(computeInputHash(input1)).not.toBe(computeInputHash(input2));
@@ -128,7 +152,13 @@ describe('Determinism Check', () => {
         diffContent: 'diff',
         configJson: '{}',
         profile: 'minimal',
-        options: { scope: 'branch', base: 'main', topN: 3, includeTests: false, includeConfig: false },
+        options: {
+          scope: 'branch',
+          base: 'main',
+          topN: 3,
+          includeTests: false,
+          includeConfig: false,
+        },
       };
 
       const output: DeterminismOutput = {
@@ -226,4 +256,3 @@ describe('Determinism Check', () => {
     });
   });
 });
-

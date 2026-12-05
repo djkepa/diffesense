@@ -123,9 +123,7 @@ function App() {
 }`;
       const signals = detectSignals(code, 'App.tsx', 'react');
       expect(
-        signals.some(
-          (s) => s.id.includes('context') || s.reason.toLowerCase().includes('context'),
-        ),
+        signals.some((s) => s.id.includes('context') || s.reason.toLowerCase().includes('context')),
       ).toBe(true);
     });
   });
@@ -138,9 +136,7 @@ process.exit(1);
 const env = process.env.NODE_ENV;`;
       const signals = detectSignals(code, 'server/api.ts', 'node');
       expect(
-        signals.some(
-          (s) => s.id.includes('process') || s.reason.toLowerCase().includes('process'),
-        ),
+        signals.some((s) => s.id.includes('process') || s.reason.toLowerCase().includes('process')),
       ).toBe(true);
     });
 

@@ -780,7 +780,7 @@ Summary
 - Changed: 8 files  |  Analyzed: 8  |  Ignored: 0  |  Warnings: 0
 - Highest risk: 8.9/10  |  Blockers: 1  |  Exit code: 1
 
-Top 3 risky files
+Top 5 risky files
 Risk  Sev       Blast  File                      Why (top reasons)
 8.9   CRITICAL  12     src/auth/middleware.ts    auth-boundary; async patterns
 7.2   HIGH      6      src/api/client.ts         error handling weak
@@ -793,7 +793,7 @@ Risk  Sev       Blast  File                      Why (top reasons)
 
 **Status:** ❌ FAIL (exit code: 1)
 
-## 📊 Top 3 Files
+## 📊 Top 5 Files
 
 | File | Risk | Signals | Impact |
 |------|------|---------|--------|
@@ -836,7 +836,7 @@ Number of top issues to show. The default is 5 to match the **Noise Budget** pri
 # Show top 5 (default)
 dsense --top 5
 
-# Show top 3 for minimal output
+# Show top 3 for minimal output (default is 5)
 dsense --top 3
 
 # Show top 10 for more context

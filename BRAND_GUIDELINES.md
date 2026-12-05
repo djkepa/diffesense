@@ -54,7 +54,7 @@ Clear branding helps:
 
 If you're unsure whether your use is appropriate:
 
-- Open a [GitHub Discussion](https://github.com/djkepa/diffesense/discussions)
+- Open a [GitHub Issue](https://github.com/djkepa/diffesense/issues)
 - Email: banegrozdanovic@gmail.com
 
 ---
@@ -65,4 +65,4 @@ This brand policy does not limit your rights under the Apache-2.0 license. You a
 
 ---
 
-*Last updated: January 2026*
+*Last updated: June 2026*

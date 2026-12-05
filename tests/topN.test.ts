@@ -1,10 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import {
-  selectTopN,
-  DEFAULT_TOP_N_CONFIG,
-  formatHiddenMessage,
-  formatTopNSummary,
-} from '../src/core/topN';
+import { selectTopN, formatHiddenMessage, formatTopNSummary } from '../src/core/topN';
 import { RuleResult } from '../src/policy/engine';
 import { AnalyzedFile } from '../src/analyzers';
 
@@ -18,11 +13,21 @@ function createMockResult(
   const file: AnalyzedFile = {
     path,
     riskScore,
+    gatedRiskScore: riskScore,
     blastRadius,
     signals: [],
+    gatedSignals: {
+      blocking: [],
+      advisory: [],
+      filtered: [],
+      all: [],
+      stats: { total: 0, blocking: 0, advisory: 0, filtered: 0, blockingRatio: 0 },
+    },
     summary: { total: 0, byCategory: {}, byType: {}, changedLineSignals: 0 },
     evidence: [],
     riskReasons: [],
+    signalTypes: [],
+    gateStats: { total: 0, blocking: 0, advisory: 0, filtered: 0, blockingRatio: 0 },
     imports: [],
     loc: 100,
     changedLines: 10,
@@ -32,14 +37,7 @@ function createMockResult(
   return {
     file,
     severity,
-    rule: {
-      id: 'test-rule',
-      name: 'Test Rule',
-      condition: 'always',
-      severity,
-      message: 'Test message',
-    },
-    message: 'Test message',
+    ruleId: 'test-rule',
     actions: [],
   };
 }
@@ -136,9 +134,9 @@ describe('topN', () => {
 
       expect(result.rationale).toBeDefined();
       expect(typeof result.rationale).toBe('string');
-      expect(result.rationale.length).toBeGreaterThan(0);
+      expect(result.rationale!.length).toBeGreaterThan(0);
       // Should mention sorting by risk score
-      expect(result.rationale.toLowerCase()).toContain('risk');
+      expect(result.rationale!.toLowerCase()).toContain('risk');
     });
 
     it('should include next candidates in rationale when issues are hidden', () => {
@@ -176,12 +174,9 @@ describe('topN', () => {
     });
 
     it('should return null when no issues are hidden', () => {
-      const result = selectTopN(
-        [createMockResult('src/a.ts', 9.0, 5, 'blocker')],
-        [],
-        [],
-        { showAll: true },
-      );
+      const result = selectTopN([createMockResult('src/a.ts', 9.0, 5, 'blocker')], [], [], {
+        showAll: true,
+      });
 
       const message = formatHiddenMessage(result);
       expect(message).toBeNull();
@@ -202,12 +197,9 @@ describe('topN', () => {
     });
 
     it('should show total when all issues are shown', () => {
-      const result = selectTopN(
-        [createMockResult('src/a.ts', 9.0, 5, 'blocker')],
-        [],
-        [],
-        { showAll: true },
-      );
+      const result = selectTopN([createMockResult('src/a.ts', 9.0, 5, 'blocker')], [], [], {
+        showAll: true,
+      });
 
       const summary = formatTopNSummary(result);
       expect(summary).toContain('1 issue');

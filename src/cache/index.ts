@@ -40,7 +40,6 @@ import {
   clearCache,
   getCacheStats,
   cleanupCache,
-  ensureCacheDir,
 } from './storage';
 
 export * from './types';

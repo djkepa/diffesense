@@ -160,8 +160,8 @@ export function selectTopN(
           scoreDiff < 0.5
             ? 'very close in score'
             : scoreDiff < 1.0
-            ? 'close in score'
-            : 'lower risk score',
+              ? 'close in score'
+              : 'lower risk score',
       });
     }
   }
@@ -239,7 +239,7 @@ function generateRationaleString(
   return parts.join('; ');
 }
 
-function generateFactors(result: RuleResult, rank: number): string[] {
+function generateFactors(result: RuleResult, _rank: number): string[] {
   const factors: string[] = [];
 
   factors.push(`risk ${result.file.riskScore.toFixed(1)}/10`);

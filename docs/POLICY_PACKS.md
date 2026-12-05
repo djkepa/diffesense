@@ -15,6 +15,24 @@ npx diffesense --scope branch --base main --policy-pack enterprise --format mark
 npx diffesense --policy-pack oss
 ```
 
+## What Every Pack Shares
+
+Regardless of pack, two things are always true:
+
+1. **Maintainability signals never block on their own.** Nesting depth and file
+   size cannot fail your build.
+2. **Categorical security signals always block, regardless of score.** Tier 1
+   is `sec-eval`, `sec-command-injection`, `sec-sql-injection`,
+   `sec-npm-script`; `enterprise` adds Tier 2 (`sec-xss-sink`,
+   `react-dangerous-html`, `sec-cors-wildcard`, `sec-weak-crypto`). See
+   [Categorical Security Blockers](PUBLIC_CONTRACT.md#categorical-security-blockers)
+   for why, and how to opt out.
+
+`Top N` is a human noise budget only — `--format json` always carries every
+analyzed file.
+
+---
+
 ## Available Packs
 
 ### 🏢 Enterprise
@@ -23,10 +41,11 @@ Strict CI gating for quality and security requirements.
 
 | Setting | Value |
 |---------|-------|
-| Fail threshold | Risk >= 7.5 |
+| Fail threshold | Gated risk >= 7.5 |
 | Blockers | >= 1 |
-| Severity gate | 1 CRITICAL or 2+ HIGH |
-| Top N | 15 files |
+| Severity gate | 1 CRITICAL or 2+ HIGH files (by gated score) |
+| Categorical blockers | Tier 1 **and Tier 2** |
+| Top N | 5 files |
 | Details | Enabled |
 
 **Category weights:**
@@ -55,10 +74,11 @@ Pragmatic defaults for fast-moving teams. Catches critical risks without noise.
 
 | Setting | Value |
 |---------|-------|
-| Fail threshold | Risk >= 8.8 |
+| Fail threshold | Gated risk >= 8.8 |
 | Blockers | >= 1 |
-| Severity gate | 1 CRITICAL |
-| Top N | 10 files |
+| Severity gate | 1 CRITICAL file (by gated score) |
+| Categorical blockers | Tier 1 |
+| Top N | 5 files |
 | Details | Disabled |
 
 **Category weights:**
@@ -87,10 +107,11 @@ Focused on supply-chain security and correctness. Doesn't block on style issues.
 
 | Setting | Value |
 |---------|-------|
-| Fail threshold | Risk >= 9.2 |
+| Fail threshold | Gated risk >= 9.2 |
 | Blockers | >= 1 |
-| Severity gate | 1 CRITICAL |
-| Top N | 12 files |
+| Severity gate | 1 CRITICAL file (by gated score) |
+| Categorical blockers | Tier 1 |
+| Top N | 5 files |
 | Details | Disabled |
 
 **Category weights:**
@@ -121,7 +142,6 @@ You can set the policy pack in your config file:
 
 ```json
 {
-  "$schema": "https://diffesense.dev/schemas/config-1.0.json",
   "policyPack": "enterprise",
   "detector": "auto",
   "failOn": {
@@ -236,7 +256,8 @@ diffesense:
 
 ## Custom Policy Pack (Advanced)
 
-For custom thresholds, use `failOn` in your config:
+All pack settings can be overridden in `.diffesense.yml` under `failOn`
+(this was silently ignored before 1.7.0 — the config loader dropped the key):
 
 ```json
 {

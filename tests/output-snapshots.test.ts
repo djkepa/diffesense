@@ -224,6 +224,12 @@ export function farewell(name: string): string {
       // All should reflect same exit code
       expect(jsonParsed.exitCode).toBe(result.exitCode);
 
+      // Markdown was computed here but never asserted, so "all formats" only
+      // ever checked two of the three.
+      const expectedLabel = result.exitCode === 0 ? 'PASS' : 'FAIL';
+      expect(mdOutput).toContain(expectedLabel);
+      expect(jsonParsed.status).toBe(expectedLabel);
+
       // Console should show PASS if exitCode is 0
       if (result.exitCode === 0) {
         expect(consoleOutput).toContain('PASS');

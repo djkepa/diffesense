@@ -14,6 +14,7 @@ import {
   GatedSignals,
   GateStats,
 } from '../core/confidenceGate';
+import type { AnalysisWarning } from '../core/analyze';
 
 export interface AnalyzedFile {
   path: string;
@@ -46,6 +47,15 @@ export interface ProjectAnalysis {
   analyzedFiles: AnalyzedFile[];
   dependencyGraph: Map<string, string[]>;
   isDiffAnalysis: boolean;
+  /** Structured warnings collected during analysis (Phase 2). */
+  warnings: AnalysisWarning[];
+  /** Per-file counters used to compute analysis health. */
+  stats: {
+    filesAttempted: number;
+    filesAnalyzed: number;
+    filesSkipped: number;
+    filesFailed: number;
+  };
 }
 
 export interface ChangedFileDetail {
@@ -77,7 +87,8 @@ export async function analyzeProject(options: AnalyzeOptions): Promise<ProjectAn
     contextLines = 5,
     useClassBasedScoring = true,
   } = options;
-  const filesToAnalyze = options.files || findSourceFiles(rootPath, options);
+  const walkWarnings: AnalysisWarning[] = [];
+  const filesToAnalyze = options.files || findSourceFiles(rootPath, options, walkWarnings);
 
   const changedRangesMap = new Map<string, ChangedRange[]>();
   if (changedFileDetails) {
@@ -89,12 +100,21 @@ export async function analyzeProject(options: AnalyzeOptions): Promise<ProjectAn
 
   const analyzedFiles: AnalyzedFile[] = [];
   const dependencyGraph = new Map<string, string[]>();
+  const warnings: AnalysisWarning[] = [...walkWarnings];
   const isDiffAnalysis = changedFileDetails !== undefined && changedFileDetails.length > 0;
 
+  let filesAttempted = 0;
+  let filesSkipped = 0;
+  let filesFailed = 0;
+
   for (const filePath of filesToAnalyze) {
+    filesAttempted++;
     const fullPath = path.isAbsolute(filePath) ? filePath : path.join(rootPath, filePath);
 
-    if (!fs.existsSync(fullPath)) continue;
+    if (!fs.existsSync(fullPath)) {
+      filesSkipped++;
+      continue;
+    }
 
     try {
       const content = fs.readFileSync(fullPath, 'utf-8');
@@ -175,7 +195,19 @@ export async function analyzeProject(options: AnalyzeOptions): Promise<ProjectAn
       });
 
       dependencyGraph.set(relativePath, imports);
-    } catch {}
+    } catch (err) {
+      filesFailed++;
+      const relativePath = path.relative(rootPath, fullPath).replace(/\\/g, '/');
+      warnings.push({
+        code: 'FILE_ANALYSIS_FAILED',
+        message: `Failed to analyze file: ${relativePath}`,
+        path: relativePath,
+        phase: 'file-analysis',
+        severity: 'error',
+        recoverable: true,
+        cause: err instanceof Error ? err.message : String(err),
+      });
+    }
   }
 
   return {
@@ -183,6 +215,13 @@ export async function analyzeProject(options: AnalyzeOptions): Promise<ProjectAn
     analyzedFiles,
     dependencyGraph,
     isDiffAnalysis,
+    warnings,
+    stats: {
+      filesAttempted,
+      filesAnalyzed: analyzedFiles.length,
+      filesSkipped,
+      filesFailed,
+    },
   };
 }
 
@@ -253,7 +292,43 @@ function extractImports(content: string): string[] {
   return imports.filter((imp) => imp.startsWith('.') || imp.startsWith('/'));
 }
 
-function findSourceFiles(rootPath: string, options: AnalyzeOptions): string[] {
+/**
+ * Enumerate every source file in the project, for dependency-graph purposes.
+ *
+ * This deliberately differs from the set of *analyzed* files:
+ *
+ * - Blast radius answers "who imports this file", so the graph must cover the
+ *   whole project, not just the diff. Building it from the changed files alone
+ *   reports 0 dependents for any file whose importers are outside the diff —
+ *   i.e. almost every real pull request.
+ * - Tests and config files are included. A change that breaks twelve test
+ *   files has a blast radius of twelve; excluding them is a silent undercount.
+ *
+ * User `patterns.exclude` is still honoured so that vendored or generated
+ * directories stay out of the graph.
+ */
+export function findProjectFiles(
+  rootPath: string,
+  options: { excludePatterns?: string[] } = {},
+  warnings: AnalysisWarning[] = [],
+): string[] {
+  return findSourceFiles(
+    rootPath,
+    {
+      rootPath,
+      excludePatterns: options.excludePatterns,
+      includeTests: true,
+      includeConfig: true,
+    },
+    warnings,
+  );
+}
+
+function findSourceFiles(
+  rootPath: string,
+  options: AnalyzeOptions,
+  warnings: AnalysisWarning[] = [],
+): string[] {
   const files: string[] = [];
   let excludePatterns = options.excludePatterns || [
     'node_modules',
@@ -288,7 +363,18 @@ function findSourceFiles(rootPath: string, options: AnalyzeOptions): string[] {
           files.push(relativePath);
         }
       }
-    } catch {}
+    } catch (err) {
+      const rel = path.relative(rootPath, dir).replace(/\\/g, '/') || '.';
+      warnings.push({
+        code: 'DIRECTORY_WALK_FAILED',
+        message: `Failed to read directory: ${rel}`,
+        path: rel,
+        phase: 'file-analysis',
+        severity: 'warning',
+        recoverable: true,
+        cause: err instanceof Error ? err.message : String(err),
+      });
+    }
   }
 
   walk(rootPath);

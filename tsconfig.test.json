@@ -1,0 +1,15 @@
+{
+  // The main tsconfig only includes src/**/*, so tests were never typechecked.
+  // Several tests assert contracts at the type level — e.g.
+  // `Record<keyof AnalysisResult, true>` in tests/integration.test.ts — which
+  // silently stopped enforcing anything as soon as a field was added to the
+  // result. `npm run typecheck` runs this project too.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": ".",
+    "types": ["node"]
+  },
+  "include": ["src/**/*", "tests/**/*", "scripts/**/*.ts"],
+  "exclude": ["node_modules", "dist", "tests/fixtures/**"]
+}
